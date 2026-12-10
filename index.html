@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description"
+    content="404: Iron Not Found – AI-powered non-invasive anemia screening from nail bed or eye photos using TensorFlow.js." />
+  <title>404: Iron Not Found – AI Anemia Screening</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <!-- TensorFlow.js core -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+  <!-- MobileNet v2 (embeddings & classification) -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js"></script>
+  <!-- COCO-SSD (general object rejection) -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <!-- BlazeFace (eye & face landmark detection) -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/blazeface@0.0.7/dist/blazeface.min.js"></script>
+  <!-- Handpose (hand & finger/nail landmark detection) -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/handpose@0.0.7/dist/handpose.min.js"></script>
+</head>
+
+<body>
+
+  <!-- ── LOADING SCREEN (blocks until all AI models load) ── -->
+  <div class="loading-screen" id="loading-screen" role="dialog" aria-modal="true" aria-labelledby="loading-title">
+    <div class="loading-card">
+      <div class="loading-brand-row">
+        <span class="loading-brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18">
+            <path d="M12 2.5C12 2.5 5 10.2 5 14.8a7 7 0 0 0 14 0C19 10.2 12 2.5 12 2.5z" />
+          </svg>
+        </span>
+        <span class="loading-brand-name">404: Iron Not Found</span>
+        <span class="loading-live-tag">INITIALIZING</span>
+      </div>
+
+      <h2 class="loading-title" id="loading-title">Starting On-Device AI Engine</h2>
+      <p class="loading-sub" id="loading-model-step">Downloading neural networks to your browser…</p>
+
+      <div class="loading-progress-track">
+        <div class="loading-progress-fill" id="loading-progress-fill"></div>
+      </div>
+      <div class="loading-meta-row">
+        <span>TensorFlow.js WebGL</span>
+        <span class="loading-pct" id="loading-pct">0%</span>
+      </div>
+
+      <div class="loading-checklist" aria-label="Model loading checklist">
+        <div class="loading-check-item" id="chk-mn">○ MobileNet v2 (Color &amp; Texture)</div>
+        <div class="loading-check-item" id="chk-coco">○ COCO-SSD (Object Filter)</div>
+        <div class="loading-check-item" id="chk-face">○ BlazeFace (Eye Detection)</div>
+        <div class="loading-check-item" id="chk-hand">○ Handpose (Nail &amp; Hand)</div>
+      </div>
+
+      <div class="loading-tip-box" id="loading-tip-box">
+        <span class="loading-tip-badge" id="loading-tip-badge">Photo Tip</span>
+        <p class="loading-tip-text" id="loading-tip-text">Take your photo in natural daylight without camera flash for the most accurate color reading.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── HEADER ─────────────────────────────────────────── -->
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="logo">
+        <span class="logo-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="20" height="20">
+            <path d="M12 2.5C12 2.5 5 10.2 5 14.8a7 7 0 0 0 14 0C19 10.2 12 2.5 12 2.5z" />
+          </svg>
+        </span>
+        <span class="logo-text">404: Iron Not Found</span>
+        <span class="logo-badge">AI</span>
+      </div>
+
+      <div class="header-actions">
+        <div class="ai-status-pill" id="model-status-bar" data-state="loading">
+          <span class="status-dot" id="model-status-spinner"></span>
+          <span id="model-status-text">Loading AI…</span>
+          <span class="model-mode-pill" id="model-mode-pill">Prior</span>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="open-ml-modal-btn" type="button" title="Optional: calibrate AI with lab blood test results">
+          ⚙️ <span class="hide-xs">Calibrate AI</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ── MAIN APP ───────────────────────────────────────── -->
+  <main class="app-main">
+    <div class="container">
+
+      <!-- Compact Intro -->
+      <section class="intro-bar">
+        <div>
+          <h1 class="intro-title">Non-Invasive Anemia Screening</h1>
+          <p class="intro-sub">Upload a clear close-up of a <strong>fingernail bed</strong> or <strong>eye</strong>. AI automatically verifies the image and estimates hemoglobin.</p>
+        </div>
+      </section>
+
+      <!-- Responsive 2-Column Workspace -->
+      <div class="workspace-grid" id="scan">
+
+        <!-- LEFT: Photo Upload, Auto-Detection & ROI -->
+        <section class="card upload-card" aria-label="Image upload and inspection">
+          <div class="card-header">
+            <h2 class="card-title">1. Photo &amp; Auto-Detection</h2>
+            <span class="card-hint">Nail bed or Eye only</span>
+          </div>
+
+          <!-- Upload Dropzone (Idle) -->
+          <div class="upload-zone" id="upload-zone" tabindex="0" role="button" aria-label="Upload nail or eye photo">
+            <div class="upload-idle" id="upload-idle">
+              <div class="upload-icon" aria-hidden="true">
+                <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="6" y="8" width="36" height="32" rx="6" />
+                  <circle cx="17" cy="19" r="3" />
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 34l9-9 7 7 6-6 10 10" />
+                </svg>
+              </div>
+              <p class="upload-title">Drop your photo here or browse</p>
+              <p class="upload-sub">Supports JPG, PNG, WEBP · 100% on-device</p>
+              <div class="upload-cta-row">
+                <button class="btn btn-primary btn-sm" id="browse-btn" type="button">📁 Choose Photo</button>
+                <label class="btn btn-outline btn-sm upload-camera-btn" for="camera-input">📷 Take Photo</label>
+              </div>
+            </div>
+
+            <!-- Preview & ROI Stage -->
+            <div class="upload-preview hidden" id="upload-preview">
+              <!-- AI Detection Result Banner -->
+              <div class="detect-banner hidden" id="detect-banner" role="status" aria-live="polite">
+                <span class="detect-icon" id="detect-icon">🔍</span>
+                <div class="detect-copy">
+                  <strong id="detect-title">Analyzing image type…</strong>
+                  <p id="detect-desc"></p>
+                </div>
+              </div>
+
+              <!-- Preview Controls -->
+              <div class="preview-toolbar">
+                <span class="roi-readout" id="roi-readout">Focus Area: 65% × 65%</span>
+                <div class="preview-toolbar-actions">
+                  <button class="btn btn-outline btn-xs" id="reset-roi-btn" type="button">↺ Reset</button>
+                  <button class="btn btn-outline btn-xs" id="heatmap-toggle-btn" type="button" aria-pressed="false">🔥 Heatmap</button>
+                  <button class="btn btn-outline btn-xs btn-danger-ghost" id="remove-img-btn" type="button">✕ Clear</button>
+                </div>
+              </div>
+
+              <div class="preview-stage" id="preview-stage">
+                <img id="preview-img" src="" alt="Uploaded preview" draggable="false" />
+                <canvas id="heatmap-canvas" class="heatmap-canvas hidden" aria-hidden="true"></canvas>
+                <div class="roi-overlay" id="roi-overlay">
+                  <div class="roi-box" id="roi-box" tabindex="0" role="region" aria-label="Adjustable Region of Interest">
+                    <span class="roi-label">ROI</span>
+                    <span class="roi-handle roi-handle-nw" data-handle="nw"></span>
+                    <span class="roi-handle roi-handle-ne" data-handle="ne"></span>
+                    <span class="roi-handle roi-handle-sw" data-handle="sw"></span>
+                    <span class="roi-handle roi-handle-se" data-handle="se"></span>
+                  </div>
+                </div>
+              </div>
+
+              <p class="roi-hint">Drag or resize the box over the nail bed or eye region.</p>
+            </div>
+          </div>
+
+          <input type="file" id="file-input" accept="image/*" class="sr-only" />
+          <input type="file" id="camera-input" accept="image/*" capture="environment" class="sr-only" />
+
+          <!-- Quality Pills -->
+          <div class="quality-bar hidden" id="quality-bar" aria-live="polite">
+            <div class="quality-item" id="quality-blur">
+              <span class="quality-dot"></span>
+              <span class="quality-text">Sharpness: —</span>
+            </div>
+            <div class="quality-item" id="quality-exposure">
+              <span class="quality-dot"></span>
+              <span class="quality-text">Lighting: —</span>
+            </div>
+            <div class="quality-item" id="quality-tissue">
+              <span class="quality-dot"></span>
+              <span class="quality-text">Detection: —</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT: Options, Analyze & Results -->
+        <section class="card controls-card" aria-label="Scan options and results">
+          <div class="card-header">
+            <h2 class="card-title">2. Scan Options</h2>
+            <span class="card-hint" id="auto-source-hint">Auto-detected from photo</span>
+          </div>
+
+          <!-- Source Selection -->
+          <div class="field-block">
+            <span class="field-label">Body Region</span>
+            <div class="source-grid" role="group" aria-label="Image source selection">
+              <label class="source-btn" id="source-nail-label">
+                <input type="radio" name="source" value="nail" id="source-nail" />
+                <span class="source-icon" aria-hidden="true">💅</span>
+                <span class="source-name">Nail Bed</span>
+              </label>
+              <label class="source-btn" id="source-sclera-label">
+                <input type="radio" name="source" value="sclera" id="source-sclera" />
+                <span class="source-icon" aria-hidden="true">👁️</span>
+                <span class="source-name">Eye Sclera</span>
+              </label>
+              <label class="source-btn" id="source-conjunctiva-label">
+                <input type="radio" name="source" value="conjunctiva" id="source-conjunctiva" />
+                <span class="source-icon" aria-hidden="true">🔬</span>
+                <span class="source-name">Inner Eyelid</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Conditions -->
+          <div class="conditions-row">
+            <div class="field-group">
+              <label class="field-label" for="lighting">Lighting</label>
+              <select class="field-select" id="lighting" name="lighting">
+                <option value="auto" selected>✨ Auto-Detect</option>
+                <option value="natural">☀️ Natural Daylight</option>
+                <option value="indoor">💡 Indoor Light</option>
+                <option value="flash">⚡ Camera Flash</option>
+                <option value="low">🌑 Low Light</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="skin-tone">Skin Tone</label>
+              <select class="field-select" id="skin-tone" name="skinTone">
+                <option value="auto" selected>✨ Auto-Detect</option>
+                <option value="very-light">Very Light (I–II)</option>
+                <option value="light">Light (III)</option>
+                <option value="medium">Medium (IV)</option>
+                <option value="olive">Olive / Brown (V)</option>
+                <option value="dark">Dark (VI)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Primary Action -->
+          <button class="btn btn-primary btn-full" id="analyze-btn" type="button" disabled>
+            <span id="analyze-label">Analyze Hemoglobin</span>
+            <span class="spinner hidden" id="analyze-spinner" aria-hidden="true"></span>
+          </button>
+
+          <!-- Results Panel -->
+          <div class="results-panel hidden" id="results-section" aria-live="polite">
+            <div class="results-divider"></div>
+
+            <div class="hb-display">
+              <div class="hb-ring" id="hb-ring" aria-hidden="true">
+                <svg class="ring-svg" viewBox="0 0 120 120">
+                  <circle class="ring-track" cx="60" cy="60" r="50" />
+                  <circle class="ring-fill" id="ring-fill" cx="60" cy="60" r="50" stroke-dasharray="314"
+                    stroke-dashoffset="314" />
+                </svg>
+                <div class="hb-value-wrap">
+                  <span class="hb-value" id="hb-value">--</span>
+                  <span class="hb-unit">g/dL</span>
+                </div>
+              </div>
+              <div class="hb-meta">
+                <div class="risk-badge" id="risk-badge">--</div>
+                <p class="hb-source-label" id="hb-source-label">Region: —</p>
+                <p class="hb-confidence" id="hb-confidence">Confidence: —</p>
+              </div>
+            </div>
+
+            <!-- User-friendly plain-English summary -->
+            <div class="result-summary-box" id="result-summary-box">
+              <p id="result-summary-text"></p>
+            </div>
+
+            <!-- Severity Scale -->
+            <div class="hb-scale">
+              <div class="scale-bar" aria-label="Hemoglobin severity scale">
+                <div class="scale-seg seg-severe" title="Severe (&lt;8 g/dL)"></div>
+                <div class="scale-seg seg-moderate" title="Moderate (8–10.9 g/dL)"></div>
+                <div class="scale-seg seg-mild" title="Mild (11–11.9 g/dL)"></div>
+                <div class="scale-seg seg-normal" title="Normal (≥12 g/dL)"></div>
+                <div class="scale-marker" id="scale-marker" aria-hidden="true"></div>
+              </div>
+              <div class="scale-labels" aria-hidden="true">
+                <span>&lt;8</span><span>10</span><span>12</span><span>14+</span>
+              </div>
+            </div>
+
+            <!-- Risk Probabilities -->
+            <div class="risk-probs" id="risk-probs">
+              <h3 class="sub-heading">Risk Breakdown</h3>
+              <div class="prob-list">
+                <div class="prob-row">
+                  <span class="prob-name">Normal</span>
+                  <div class="prob-track"><div class="prob-fill prob-normal" id="prob-bar-normal"></div></div>
+                  <span class="prob-pct" id="prob-pct-normal">—</span>
+                </div>
+                <div class="prob-row">
+                  <span class="prob-name">Mild</span>
+                  <div class="prob-track"><div class="prob-fill prob-mild" id="prob-bar-mild"></div></div>
+                  <span class="prob-pct" id="prob-pct-mild">—</span>
+                </div>
+                <div class="prob-row">
+                  <span class="prob-name">Moderate</span>
+                  <div class="prob-track"><div class="prob-fill prob-moderate" id="prob-bar-moderate"></div></div>
+                  <span class="prob-pct" id="prob-pct-moderate">—</span>
+                </div>
+                <div class="prob-row">
+                  <span class="prob-name">Severe</span>
+                  <div class="prob-track"><div class="prob-fill prob-severe" id="prob-bar-severe"></div></div>
+                  <span class="prob-pct" id="prob-pct-severe">—</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- AI Notes -->
+            <div class="imaging-notes" id="imaging-notes"></div>
+
+            <!-- Actions -->
+            <div class="results-actions">
+              <button class="btn btn-outline btn-sm" id="rescan-btn" type="button">🔄 Scan Again</button>
+              <button class="btn btn-secondary btn-sm" id="share-btn" type="button">📋 Copy Report</button>
+            </div>
+
+            <!-- Disclaimer -->
+            <div class="disclaimer" role="note">
+              <span aria-hidden="true">⚠️</span>
+              <span><strong>Research Prototype:</strong> Estimates are not a medical diagnosis. Consult a healthcare professional for a blood test.</span>
+            </div>
+          </div>
+        </section>
+
+      </div><!-- /.workspace-grid -->
+    </div>
+  </main>
+
+  <!-- ── AI STUDIO MODAL (Training & Persistence) ─────────── -->
+  <div class="modal-backdrop hidden" id="ml-modal" role="dialog" aria-modal="true" aria-labelledby="ml-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="ml-modal-title">⚙️ AI Calibration (Optional)</h2>
+          <p class="modal-sub">404: Iron Not Found works automatically out of the box. Use this only if you have real lab blood test (CBC) values to fine-tune the AI.</p>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="close-ml-modal-btn" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="ml-badge-row">
+          <span>Active Mode:</span>
+          <span class="ml-panel-badge" id="ml-panel-badge">Default (Ready to use)</span>
+        </div>
+
+        <div class="ml-train-row">
+          <div class="field-group ml-hb-input-group">
+            <label class="field-label" for="label-hb-input">Known Blood Test Hb (g/dL)</label>
+            <input class="field-input" type="number" id="label-hb-input" min="4.0" max="20.0" step="0.1" value="12.5" />
+          </div>
+          <button class="btn btn-outline btn-sm" id="add-sample-btn" type="button" disabled>+ Save Photo as Sample</button>
+          <span class="sample-count-badge" id="sample-count-badge">0 samples</span>
+        </div>
+
+        <div class="ml-actions-row">
+          <button class="btn btn-secondary btn-sm" id="train-model-btn" type="button" disabled>⚡ Train AI on Samples</button>
+          <button class="btn btn-outline btn-sm" id="pretrain-btn" type="button" disabled>🎯 Load Built-in Calibration</button>
+          <button class="btn btn-outline btn-sm" id="reset-model-btn" type="button" disabled>↺ Reset to Default</button>
+        </div>
+
+        <div class="train-progress-wrap hidden" id="train-progress-wrap">
+          <div class="train-progress-track">
+            <div class="train-progress-fill" id="train-progress-fill"></div>
+          </div>
+          <p class="train-status-text" id="train-status-text">Training…</p>
+        </div>
+
+        <div class="ml-persist-section">
+          <p class="field-label">Backup &amp; Restore Trained Model (Browser Storage &amp; JSON File)</p>
+          <div class="ml-persist-row">
+            <button class="btn btn-outline btn-xs" id="save-idb-btn" type="button" disabled>💾 Save IndexedDB</button>
+            <button class="btn btn-outline btn-xs" id="load-idb-btn" type="button" disabled>📂 Load IndexedDB</button>
+            <button class="btn btn-outline btn-xs" id="export-json-btn" type="button" disabled>⬇ Export JSON</button>
+            <button class="btn btn-outline btn-xs" id="import-json-btn" type="button" disabled>⬆ Import JSON</button>
+            <input type="file" id="import-weights-input" accept=".json,application/json" class="sr-only" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── FOOTER ─────────────────────────────────────────── -->
+  <footer class="site-footer">
+    <div class="container">
+      <p>404: Iron Not Found · 100% On-Device TensorFlow.js · Research &amp; Educational Prototype</p>
+    </div>
+  </footer>
+
+  <!-- Toast -->
+  <div class="toast hidden" id="toast" role="alert" aria-live="assertive"></div>
+
+  <script src="app.js"></script>
+</body>
+
+</html>
