@@ -21,8 +21,6 @@
 
   <!-- TensorFlow.js & Vision Models (100% on-device) -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/blazeface@0.0.7/dist/blazeface.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/handpose@0.0.7/dist/handpose.min.js"></script>
 </head>
@@ -586,6 +584,55 @@
             photos (<code>clinical_validated = false</code>).
           </p>
         </div>
+
+        <!-- End-to-End Eye Pipeline Evaluation Subsection -->
+        <div class="page-header" style="margin-top: 1.5rem;">
+          <div>
+            <h2 class="page-title" style="font-size: 1.25rem;">End-to-End Eye Pipeline Evaluation (U-Net V1 + Eye V1 RF)</h2>
+            <p class="page-sub" id="e2e-sub-desc">Held-out test evaluation loaded dynamically from end_to_end_report.json &amp; end_to_end_lighting.csv</p>
+          </div>
+          <span class="status-chip" id="e2e-eval-status">Loading End-to-End report…</span>
+        </div>
+
+        <div class="panel research-summary-card">
+          <div class="adv-metrics-strip" id="e2e-metrics-strip" style="margin-bottom: 0.75rem;">
+            <div><span>Held-Out Split:</span> <strong id="e2e-split-val">—</strong></div>
+            <div><span>Auto U-Net MAE:</span> <strong id="e2e-mae-val">—</strong></div>
+            <div><span>Auto U-Net RMSE:</span> <strong id="e2e-rmse-val">—</strong></div>
+            <div><span>Auto U-Net R²:</span> <strong id="e2e-r2-val">—</strong></div>
+            <div><span>Mean Dice:</span> <strong id="e2e-dice-val">—</strong></div>
+            <div><span>Mean IoU:</span> <strong id="e2e-iou-val">—</strong></div>
+          </div>
+          <p>
+            <strong>Simulated Lighting &amp; Clinical Scope:</strong> Simulated cool and dim lighting significantly
+            degrade both segmentation Dice and hemoglobin MAE (with rejected samples where masks fail). These
+            synthetic lighting perturbations are <strong>not</strong> a substitute for real-world prospective clinical
+            validation (<code>clinical_validated = false</code>).
+          </p>
+        </div>
+
+        <div class="research-charts-grid">
+          <div class="panel chart-card chart-card-wide">
+            <h2 class="mini-card-label">End-to-End Pipeline Comparison (Manual vs Resized vs Automatic U-Net)</h2>
+            <div class="chart-box-md">
+              <canvas id="e2e-pipeline-chart" aria-label="End-to-end pipeline comparison chart"></canvas>
+            </div>
+          </div>
+
+          <div class="panel chart-card">
+            <h2 class="mini-card-label">End-to-End Lighting Robustness (MAE g/dL)</h2>
+            <div class="chart-box-md">
+              <canvas id="e2e-lighting-mae-chart" aria-label="End-to-end lighting MAE chart"></canvas>
+            </div>
+          </div>
+
+          <div class="panel chart-card">
+            <h2 class="mini-card-label">End-to-End Segmentation Dice &amp; Rejected Samples</h2>
+            <div class="chart-box-md">
+              <canvas id="e2e-lighting-dice-chart" aria-label="End-to-end segmentation Dice and rejected samples chart"></canvas>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- ═══════════════════════════════════════════════════
@@ -603,7 +650,7 @@
           <div class="panel about-card">
             <i data-lucide="cpu" class="about-icon"></i>
             <h2>On-Device AI Architecture</h2>
-            <p>All image validation (CLIP ViT-B/32, MobileNet v2, Handpose, BlazeFace, COCO-SSD) and colour feature
+            <p>All image validation (CLIP ViT-B/32, Handpose, BlazeFace, U-Net V1) and colour feature
               extraction run locally in your browser via TensorFlow.js and Transformers.js. No photos are uploaded to
               external servers.</p>
           </div>

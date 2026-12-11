@@ -1,0 +1,35 @@
+{
+  "experiment": "Eye V1 End-to-End Evaluation",
+  "segmentation_model": "U-Net V1",
+  "regression_model": "Eye V1 Random Forest",
+  "test_patients": 28,
+  "patient_overlap": 0,
+  "mean_dice": 0.8013414740562439,
+  "mean_iou": 0.6752533316612244,
+  "results": [
+    {
+      "Pipeline": "Original manual segmentation",
+      "Samples": 28,
+      "MAE": 1.387407628983048,
+      "RMSE": 1.8169577064385831,
+      "R2": 0.44555398222590337
+    },
+    {
+      "Pipeline": "Resized manual segmentation",
+      "Samples": 28,
+      "MAE": 1.3370894663098363,
+      "RMSE": 1.7803205521021663,
+      "R2": 0.46768826219322857
+    },
+    {
+      "Pipeline": "Automatic U-Net segmentation",
+      "Samples": 28,
+      "MAE": 1.3025716531758607,
+      "RMSE": 1.7658525568299794,
+      "R2": 0.4763049016705222
+    }
+  ],
+  "research_only": true,
+  "clinical_validated": false,
+  "external_validation": false
+}

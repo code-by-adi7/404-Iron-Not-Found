@@ -1422,6 +1422,21 @@ body {
 }
 
 /* ─── RESPONSIVE ───────────────────────────────────────────── */
+html,
+body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+.home-grid > *,
+.research-charts-grid > *,
+.about-grid > *,
+.panel,
+.chart-card,
+.metric-card {
+  min-width: 0;
+}
+
 @media (max-width: 900px) {
 
   .home-grid,
@@ -1437,6 +1452,13 @@ body {
     gap: 0.5rem;
   }
 
+  .header-right {
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    justify-content: flex-end;
+    max-width: 100%;
+  }
+
   .brand-tag,
   .engine-text {
     display: none;
@@ -1444,12 +1466,24 @@ body {
 
   .visual-metrics-grid,
   .conditions-row,
-  .comp-bars-grid {
+  .comp-bars-grid,
+  .adv-metrics-strip {
     grid-template-columns: 1fr;
   }
 
+  .results-top-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .preview-toolbar {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
   .panel {
-    padding: 1rem;
+    padding: 0.9rem;
   }
 }
 

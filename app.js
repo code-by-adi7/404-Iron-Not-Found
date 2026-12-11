@@ -161,6 +161,11 @@ let blazefaceModel = null;
 let handposeModel = null;
 let clipClassifier = null;
 let modelReady = false;
+let researchModelsReady = false;
+let cvModelsReady = false;
+let landmarkInitFinished = false;
+let initStarted = false;
+const initTimings = (window.__iron404InitTimings = {});
 let v3Weights = null;
 let eyeWeights = null;
 let unetModel = null;
@@ -236,8 +241,57 @@ function dismissSplash() {
   }
 }
 
+function withTimeout(promise, ms, label) {
+  const t0 = performance.now();
+  let timerId = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([promise, timeoutPromise]).then(
+    (val) => {
+      clearTimeout(timerId);
+      const msElapsed = Math.round(performance.now() - t0);
+      initTimings[label] = { status: 'ready', ms: msElapsed };
+      console.info(`[Init] ${label} ready (${msElapsed} ms)`);
+      return val;
+    },
+    (err) => {
+      clearTimeout(timerId);
+      const msElapsed = Math.round(performance.now() - t0);
+      const msg = err?.message || String(err);
+      initTimings[label] = { status: 'failed', ms: msElapsed, error: msg };
+      console.warn(`[Init] ${label} failed (${msElapsed} ms): ${msg}`);
+      throw err;
+    }
+  );
+}
+
+function refreshGlobalStatus() {
+  const landmarkCount = [blazefaceModel, handposeModel].filter(Boolean).length;
+  const hasResearch = Boolean(v3Weights || eyeWeights || unetModel);
+  const hasClip = Boolean(clipClassifier);
+
+  if (!researchModelsReady) {
+    setModelStatus('loading', 'Loading models');
+    return;
+  }
+  if (!hasClip && !landmarkInitFinished) {
+    setModelStatus('loading', 'Initializing computer vision');
+    return;
+  }
+  if (!hasResearch && !hasClip && landmarkCount === 0) {
+    setModelStatus('error', 'Initialization failed');
+    return;
+  }
+  if (hasResearch && hasClip) {
+    setModelStatus('ready', landmarkCount > 0 ? 'AI Ready + CLIP' : 'AI Ready');
+    return;
+  }
+  setModelStatus('ready', 'AI Ready (Limited Mode)');
+}
+
 async function initModels() {
-  setModelStatus('loading', 'Warming AI…');
+  refreshGlobalStatus();
 
   // Never keep user waiting longer than 1.6s on the splash loader
   const maxSplashTimer = setTimeout(() => {
@@ -245,47 +299,61 @@ async function initModels() {
     dismissSplash();
   }, 1600);
 
-  let done = 0;
-  const bump = (txt) => {
-    done++;
-    if (loadingProgFill) loadingProgFill.style.width = `${Math.min(100, done * 25)}%`;
-    if (loadingModelStep) loadingModelStep.textContent = txt;
-  };
-
-  const results = await Promise.allSettled([
-    typeof mobilenet !== 'undefined' ? mobilenet.load({ version: 2, alpha: 1.0 }).then(m => { bump('Vision backbone ready'); return m; }) : Promise.reject('no mobilenet'),
-    typeof cocoSsd !== 'undefined' ? cocoSsd.load({ base: 'lite_mobilenet_v2' }).then(m => { bump('Object filter ready'); return m; }) : Promise.reject('no cocoSsd'),
-    typeof blazeface !== 'undefined' ? blazeface.load().then(m => { bump('Eye detector ready'); return m; }) : Promise.reject('no blazeface'),
-    typeof handpose !== 'undefined' ? handpose.load().then(m => { bump('Nail/hand detector ready'); return m; }) : Promise.reject('no handpose'),
-  ]);
-
-  if (results[0].status === 'fulfilled') mobilenetModel = results[0].value;
-  if (results[1].status === 'fulfilled') cocoSsdModel = results[1].value;
-  if (results[2].status === 'fulfilled') blazefaceModel = results[2].value;
-  if (results[3].status === 'fulfilled') handposeModel = results[3].value;
+  // Phase 2: Load fast CLIP vision classifier first (~2s WASM, zero WebGL contention)
+  await loadClipVisionModel();
 
   clearTimeout(maxSplashTimer);
   if (loadingProgFill) loadingProgFill.style.width = '100%';
   dismissSplash();
 
-  modelReady = true;
+  cvModelsReady = Boolean(clipClassifier || blazefaceModel || handposeModel);
+  modelReady = researchModelsReady || cvModelsReady;
   updateAnalyzeBtn();
-  const count = [mobilenetModel, cocoSsdModel, blazefaceModel, handposeModel].filter(Boolean).length;
-  setModelStatus(count > 0 ? 'ready' : 'error', count > 0 ? 'AI Ready' : 'Offline Mode');
+  refreshGlobalStatus();
 
-  loadClipVisionModel();
+  // Phase 4: Progressively load optional landmark models sequentially with 45s timeout (non-blocking)
+  loadProgressiveLandmarkModels(false);
 }
 
+async function loadProgressiveLandmarkModels(isRetry = false) {
+  if (isRetry) landmarkInitFinished = false;
+  const LANDMARK_TIMEOUT_MS = 45000;
+  if (!blazefaceModel && typeof blazeface !== 'undefined') {
+    try {
+      blazefaceModel = await withTimeout(blazeface.load(), LANDMARK_TIMEOUT_MS, 'blazeface');
+      cvModelsReady = true;
+      updateAnalyzeBtn();
+      refreshGlobalStatus();
+    } catch (_) { /* logged in withTimeout */ }
+  }
+  if (!handposeModel && typeof handpose !== 'undefined') {
+    try {
+      handposeModel = await withTimeout(handpose.load(), LANDMARK_TIMEOUT_MS, 'handpose');
+      cvModelsReady = true;
+      updateAnalyzeBtn();
+      refreshGlobalStatus();
+    } catch (_) { /* logged in withTimeout */ }
+  }
+  landmarkInitFinished = true;
+  refreshGlobalStatus();
+}
+window.retryOptionalCvModels = () => loadProgressiveLandmarkModels(true);
+
 async function loadClipVisionModel() {
+  if (clipClassifier) return;
   try {
-    const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2');
-    env.allowLocalModels = false;
-    clipClassifier = await pipeline('zero-shot-image-classification', 'Xenova/clip-vit-base-patch32', {
-      quantized: true,
-    });
-    setModelStatus('ready', 'AI Ready + CLIP');
+    const mod = await withTimeout(import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2'), 45000, 'transformers_import');
+    mod.env.allowLocalModels = false;
+    clipClassifier = await withTimeout(
+      mod.pipeline('zero-shot-image-classification', 'Xenova/clip-vit-base-patch32', { quantized: true }),
+      45000,
+      'clip'
+    );
+    cvModelsReady = true;
+    updateAnalyzeBtn();
+    refreshGlobalStatus();
   } catch (err) {
-    console.warn('CLIP background load skipped:', err);
+    console.warn('CLIP background load skipped (non-blocking):', err?.message || err);
   }
 }
 
@@ -293,8 +361,6 @@ function setModelStatus(state, text) {
   if (modelStatusTxt) modelStatusTxt.textContent = text;
   if (modelStatusBar) modelStatusBar.dataset.state = state;
 }
-
-initModels();
 
 /* ═══════════════════════════════════════════════════════════════
    3. Upload, Approved CC0 Samples & Interactive ROI
@@ -384,6 +450,7 @@ async function handleFile(file) {
   const matchPromise = findApprovedSampleByFile(file).catch(() => null);
   const reader = new FileReader();
   reader.onload = (e) => {
+    clearSegMaskOverlay();
     activeApprovedSample = null;
     highlightSelectedSamplePill(null);
     applySkinRoiOverlay(null, 0, 0);
@@ -422,6 +489,7 @@ async function handleFile(file) {
 }
 
 function loadApprovedSample(sample) {
+  clearSegMaskOverlay();
   activeApprovedSample = sample;
   highlightSelectedSamplePill(sample.id);
   previewImg.onload = async () => {
@@ -623,7 +691,8 @@ function updateAnalyzeBtn() {
   const mismatch =
     (lastDetection?.valid && lastDetection.type === 'nail' && src !== 'nail') ||
     (lastDetection?.valid && lastDetection.type === 'eye' && src === 'nail');
-  analyzeBtn.disabled = !(hasImage && imageValidated && modelReady && src !== null && !mismatch);
+  const readyForSample = activeApprovedSample ? researchModelsReady : (cvModelsReady || researchModelsReady);
+  analyzeBtn.disabled = !(hasImage && imageValidated && readyForSample && src !== null && !mismatch);
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -1381,7 +1450,8 @@ async function getRawUnconvertedCanvas(imgEl) {
 
 /* ── Analyze Button Handler ─────────────────────────────────── */
 analyzeBtn?.addEventListener('click', async () => {
-  if (!hasImage || !imageValidated || !modelReady || !getSelectedSource()) return;
+  const readyForSample = activeApprovedSample ? researchModelsReady : (cvModelsReady || researchModelsReady);
+  if (!hasImage || !imageValidated || !readyForSample || !getSelectedSource()) return;
 
   analyzeLabel.textContent = 'Analyzing…';
   analyzeSpinner.classList.remove('hidden');
@@ -2138,6 +2208,7 @@ async function fetchFirstOk(urls, asText = false) {
 }
 
 async function autoLoadArtifacts() {
+  const tArtStart = performance.now();
   const [r3, r2, w3, weye, ref, eyeRef, ablCsv, lightCsv, ccCsv, smp, eyeImgRef, segRep, unetW, unetPar] = await Promise.allSettled([
     fetch('./evaluation_report_v3.json').then(r => (r.ok ? r.json() : null)),
     fetch('./evaluation_report_v2.json').then(r => (r.ok ? r.json() : null)),
@@ -2172,18 +2243,17 @@ async function autoLoadArtifacts() {
     }
   }
 
+  initTimings.researchArtifacts = { status: (v3Weights || eyeWeights || unetModel) ? 'ready' : 'failed', ms: Math.round(performance.now() - tArtStart) };
+  console.info(`[Init] Research artifacts loaded (${initTimings.researchArtifacts.ms} ms)`);
+
   if (nailV3StatusEl) nailV3StatusEl.textContent = v3Weights ? 'Nail V3: Ready' : 'Nail V3: Missing';
   if (eyeV1StatusEl) eyeV1StatusEl.textContent = eyeWeights ? 'Eye V1: Ready' : 'Eye V1: Missing';
   if (unetV1StatusEl) unetV1StatusEl.textContent = unetModel ? 'U-Net V1: Ready' : 'U-Net V1: Missing';
 
-  if (unetModel && unetPar.status === 'fulfilled' && unetPar.value) {
-    const up = await verifyUnetParity(unetModel, unetPar.value);
-    if (unetEvalStatusEl && up) {
-      unetEvalStatusEl.textContent = `U-Net Parity max ${up.maxDiff.toExponential(2)} · mean ${up.meanDiff.toExponential(2)}`;
-    }
-  } else if (unetEvalStatusEl) {
-    unetEvalStatusEl.textContent = unetModel ? 'U-Net Loaded (No Parity Ref)' : 'U-Net Missing';
-  }
+  researchModelsReady = Boolean(v3Weights || eyeWeights || unetModel);
+  modelReady = researchModelsReady || cvModelsReady;
+  updateAnalyzeBtn();
+  refreshGlobalStatus();
 
   if (smp.status === 'fulfilled' && Array.isArray(smp.value) && smp.value.length > 0) {
     approvedSamples = smp.value;
@@ -2223,6 +2293,27 @@ async function autoLoadArtifacts() {
         });
       });
     }
+  }
+
+  populateResearchMetrics();
+
+  // Defer expensive parity checks until after the UI and CLIP become usable
+  setTimeout(() => {
+    runParityChecksAsync(ref, eyeRef, unetPar).catch(err => {
+      console.warn('[Init] Parity check error (non-blocking):', err);
+    });
+  }, 1200);
+}
+
+async function runParityChecksAsync(ref, eyeRef, unetPar) {
+  const tPar = performance.now();
+  if (unetModel && unetPar.status === 'fulfilled' && unetPar.value) {
+    const up = await verifyUnetParity(unetModel, unetPar.value);
+    if (unetEvalStatusEl && up) {
+      unetEvalStatusEl.textContent = `U-Net Parity max ${up.maxDiff.toExponential(2)} · mean ${up.meanDiff.toExponential(2)}`;
+    }
+  } else if (unetEvalStatusEl) {
+    unetEvalStatusEl.textContent = unetModel ? 'U-Net Loaded (No Parity Ref)' : 'U-Net Missing';
   }
 
   let parityTxt = 'Experimental Prototype';
@@ -2266,10 +2357,41 @@ async function autoLoadArtifacts() {
   } else if (eyeEvalStatusEl) {
     eyeEvalStatusEl.textContent = eyeWeights ? 'Eye V1 Loaded (No Parity Ref)' : 'Eye V1 Missing';
   }
-  populateResearchMetrics();
+  initTimings.parityChecks = { status: 'ready', ms: Math.round(performance.now() - tPar) };
+  console.info(`[Init] Parity checks complete (${initTimings.parityChecks.ms} ms)`);
 }
 
-autoLoadArtifacts();
+async function bootstrapApplication() {
+  if (initStarted) return;
+  initStarted = true;
+  refreshGlobalStatus();
+
+  // Phase 1: Initialize shared TensorFlow.js backend once
+  if (typeof tf !== 'undefined' && typeof tf.ready === 'function') {
+    try {
+      await withTimeout(tf.ready(), 10000, 'tf_ready');
+    } catch (err) {
+      console.warn('[Init] tf.ready() warning:', err?.message || err);
+    }
+  }
+
+  // Prioritize custom research models first, then initialize CLIP + progressive landmarks
+  await autoLoadArtifacts().catch(err => {
+    console.error('[Init] Research artifact bootstrap failed:', err);
+    refreshGlobalStatus();
+  });
+  if (loadingProgFill) loadingProgFill.style.width = '50%';
+  if (loadingModelStep) loadingModelStep.textContent = 'Research models ready · Initializing vision…';
+  dismissSplash();
+
+  initModels().catch(err => {
+    console.error('[Init] CV model bootstrap failed:', err);
+    landmarkInitFinished = true;
+    refreshGlobalStatus();
+  });
+}
+
+bootstrapApplication();
 
 /* ── Helpers ────────────────────────────────────────────────── */
 function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
