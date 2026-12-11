@@ -1,95 +1,302 @@
 # 404: Iron Not Found
 
-**404: Iron Not Found** is an experimental, 100% browser-based medical AI research prototype for non-invasive hemoglobin (Hb) colorimetry and computer-vision evaluation using fingernail bed and ocular images.
+**Browser-based AI & machine learning research prototype for non-invasive hemoglobin estimation from fingernail images.**
 
-> **Research & Clinical Safety Notice:** Personal hemoglobin predictions and diagnostic recommendations are **disabled** (`CLINICAL_VALIDATED = false`). This project has **not** undergone external clinical validation and must **not** be used for medical diagnosis or treatment decisions.
+![JavaScript](https://img.shields.io/badge/JavaScript-ES6+-F7DF1E?logo=javascript&logoColor=black) ![Python](https://img.shields.io/badge/Python-ML-3776AB?logo=python&logoColor=white) ![TensorFlow](https://img.shields.io/badge/TensorFlow-Computer%20Vision-FF6F00?logo=tensorflow) ![Status](https://img.shields.io/badge/Status-Research%20Prototype-blue) ![Validation](https://img.shields.io/badge/Clinical%20validation-Not%20established-orange)
 
----
+> **Research use only.** This project is not a medical device, anemia screening service or substitute for laboratory testing. Personal hemoglobin predictions and diagnostic recommendations are disabled. Numerical model demonstrations are restricted to approved research dataset samples.
 
-## Key Features
+## Contents
 
-- **Multi-Model Image Validation**: Uses **CLIP ViT-B/32** (`@xenova/transformers`), **Handpose**, **BlazeFace**, **COCO-SSD**, and **MobileNet v2** to verify nail or eye regions while rejecting cartoons/anime, whiteboards/paper, and unrelated objects, with region-lock protection.
-- **Interactive ROI & Quality Assessment**: Drag/resize the Region of Interest (ROI) box with real-time **Sharpness (Laplacian)**, **Brightness/Exposure**, and **Color Cast / Distortion** checks, plus a toggleable spatial activation heatmap.
-- **Exact V3 & V2 Python-Matched Feature Extraction**:
-  - **V3 Primary Robust Pipeline (16-d)**: von Kries / skin-patch colour constancy + illumination-invariant CIELAB (`a*`, `b*`), HSV (`H`, `S`), chromaticity, and nail-vs-skin deltas.
-  - **V2 Comparison Pipeline (26-d)**: Raw normalized RGB, CIELAB, HSV, and relative skin features.
-  - Loads exported `v3_weights.json` / `v2_weights.json` (from `./models/` or file picker) without synthetic fallback predictions.
-- **Research Evaluation Dashboard**: Automatically loads `evaluation_report_v3.json` and `evaluation_report_v2.json` to display held-out patient-level `MAE`, `RMSE`, `R²`, dataset audit statistics, a model comparison table, and a **Lighting & Blur Robustness** bar chart.
-- **Approved Research Demo**: Includes a 1-click **🧪 Demo Nail Sample** (`nail.webp`) and works as a static site compatible with **Vercel**.
+- [Overview](#overview)
+- [Objectives](#objectives)
+- [Features](#features)
+- [Technology stack](#technology-stack)
+- [System architecture](#system-architecture)
+- [How it works](#how-it-works)
+- [Dataset](#dataset)
+- [Model training](#model-training)
+- [Evaluation results](#evaluation-results)
+- [Browser inference and verification](#browser-inference-and-verification)
+- [Project structure](#project-structure)
+- [Installation and deployment](#installation-and-deployment)
+- [Limitations](#limitations)
+- [Future scope](#future-scope)
+- [References and credits](#references-and-credits)
 
----
+## Overview
 
-## Measured Research Results (Held-Out Patient Split)
+404: Iron Not Found explores whether colour information extracted from fingernail images can support experimental estimation of hemoglobin concentration. It combines pretrained computer vision models, colour feature engineering and supervised machine learning in a browser-based application.
 
-Evaluated on Figshare DOI [`10.6084/m9.figshare.25867432`](https://doi.org/10.6084/m9.figshare.25867432) (**CC0 Public Domain**, 250 unique patients: 212 development / 38 held-out test, **0 patient overlap**):
+The project investigates a practical research challenge: image colour changes with illumination, camera characteristics and capture conditions. Three successive training experiments compare classical regression, deep learning features and illumination-robust preprocessing. The final V3 research model is a trained Ridge regression model exported as JSON for client-side inference.
 
-| Experiment / Model | Clean MAE (g/dL) | Clean RMSE (g/dL) | Clean R² | Warm Cast MAE (g/dL) | Dim -25% MAE (g/dL) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **V3 Robust Ridge (`4_Ridge_Constancy_Plus_Aug`)** | `1.6083` | `2.1594` | `0.2426` | `1.6229` | `1.6044` |
-| **V2 Raw Ridge (`Ridge (Color)`)** | `1.2792` | `1.7498` | `0.5027` | `2.0795` | `1.8839` |
-| **V2 XGBoost (Color)** | `1.4052` | `1.9354` | `0.3916` | — | — |
-| **V2 SVR (Color)** | `1.3802` | `1.9525` | `0.3808` | — | — |
-| **V2 Random Forest (Color)** | `1.4530` | `2.0031` | `0.3483` | — | — |
-| **V1 MobileNet V2 Transfer** | `1.6405` | `2.2259` | `0.1701` | — | — |
+Unlike a rule-based calculator, the regression coefficients are learned from labelled research data. The project also demonstrates that a simpler classical ML model can be preferable to a more complex neural architecture for a particular dataset and objective.
 
-> **Key Finding:** V3 colour constancy + training-only illumination augmentation trades clean-light R² (`0.2426` vs. V2 `0.5027`) for stable error across dim (`1.6044`), bright (`1.7040`), warm (`1.6229`), cool (`1.6112`), and blurred (`1.6179`) conditions.
+## Objectives
 
----
+- Explore the relationship between fingernail colour features and laboratory hemoglobin measurements.
+- Compare classical ML algorithms and pretrained deep learning features.
+- Reduce sensitivity to simulated illumination changes.
+- Prevent patient overlap between development and held-out evaluation groups.
+- Reproduce trained-model inference in JavaScript without a dedicated prediction server.
+- Communicate results, uncertainty and research limitations through accessible visualizations.
 
-## Research Datasets Investigated
+## Features
 
-| Dataset | Official Location | Licence | Access & Format |
-| :--- | :--- | :--- | :--- |
-| **Human Skin & Fingernails** *(Used)* | [GitHub](https://github.com/biophotonics-msu/photo-haemoglobin) · [Figshare `10.6084/m9.figshare.25867432`](https://doi.org/10.6084/m9.figshare.25867432) | **CC0** (Public Domain) | Open `data.zip` (`photo_data/*.jpg` + `metadata.csv`, `HB_LEVEL_GperL`) |
-| **Conjunctiva Hemoglobin Dataset** | [Zenodo `10.5281/zenodo.4926651`](https://doi.org/10.5281/zenodo.4926651) | **CC BY 4.0** | Open Zenodo archive |
-| **SEWA Rural Anemia Dataset** | [Hugging Face `sewa-rural-care/anemia-survey-dataset`](https://huggingface.co/datasets/sewa-rural-care/anemia-survey-dataset) | **CC BY-NC 4.0** | **Gated** (Data Access Agreement + HF token required) |
+- Browser-based image upload, preview and computer vision analysis.
+- Image recognition, region selection and non-diagnostic image-quality assessment.
+- RGB, HSV and CIELAB colour feature extraction.
+- Approved research samples with annotated nail and skin reference regions.
+- Trained V3 Ridge model with automatic loading of exported parameters.
+- Research-only comparison of experimental predictions with known laboratory references.
+- Evaluation dashboard covering dataset distribution, model performance and lighting robustness.
+- Numerical parity checks against Python reference outputs.
+- Graceful handling of unavailable V2 weights: historical metrics remain available.
+- Static hosting compatibility; no dedicated inference backend required.
 
----
+The intended final interface places upload, analysis and understandable results on the main page, with advanced research metrics separated from the ordinary user experience. Final frontend redesign and responsive browser testing remain to be confirmed.
 
-## Training Notebooks (Google Colab · Python 3.13)
+## Technology stack
 
-1. **[train_model.ipynb](train_model.ipynb)** (V1): Initial `MobileNet V2` transfer learning vs. `Ridge` baseline.
-2. **[train_model_v2.ipynb](train_model_v2.ipynb)** (V2): 26-d CIELAB/HSV/RGB + `NAIL_BOUNDING_BOXES` inner trim + `SKIN_BOUNDING_BOXES`, comparing Ridge, SVR, Random Forest, XGBoost, and PCA+MobileNet via 5-fold `GroupKFold` CV.
-3. **[train_model_v3.ipynb](train_model_v3.ipynb)** (V3): Colour constancy (von Kries white balance) + training-only brightness/colour augmentation + patient-overlap audit.
+| Layer | Technology | Purpose |
+|---|---|---|
+| Frontend | HTML5, CSS3, JavaScript | Interface, image preview and application logic |
+| Browser image processing | Canvas API | Pixel extraction and region cropping |
+| Computer vision | CLIP ViT-B/32, Handpose, BlazeFace, COCO-SSD | Pretrained image recognition and detection components |
+| Deep feature experiments | MobileNet V2, TensorFlow / Keras | Transfer learning and image embeddings |
+| ML training | Python, scikit-learn, XGBoost | Ridge, SVR, Random Forest and boosted regression comparisons |
+| Data processing | NumPy, pandas, OpenCV | Metadata, colour transformations and feature extraction |
+| Dimensionality reduction | PCA | Reduced MobileNet embeddings in combined experiments |
+| Training environment | Google Colab, Jupyter notebooks | Reproducible research experiments |
+| Model serialization | Joblib, JSON | Python model persistence and browser inference parameters |
+| Development and hosting | GitHub, Google Antigravity, Vercel-compatible static hosting | Development, version control and deployment |
 
-To export browser-ready Ridge weights from Colab without retraining, dump `scaler_mean`, `scaler_scale`, `coef`, and `intercept` into `models/v3_weights.json` and `models/v2_weights.json` (or load them via the Research Dashboard buttons).
+Pretrained vision models are not claimed to have been trained from scratch. The final regression model is custom-trained on the research dataset. Some vision components belong to the original application architecture; their final browser loading status should be checked during deployment.
 
----
+## System architecture
 
-## Tech Stack & Dependencies
+```mermaid
+flowchart TD
+    A[Image input] --> B{Input source}
+    B -->|Personal upload| C[Computer vision and image quality]
+    C --> D[Non-diagnostic colour and quality results]
+    B -->|Approved fingernail sample| E[Annotated nail and skin ROIs]
+    E --> F[Colour constancy and feature extraction]
+    F --> G[16-feature vector]
+    G --> H[Standardization using trained scaler]
+    H --> I[V3 Ridge regression]
+    I --> J[Research-only comparison with lab reference]
+    K[Evaluation JSON reports] --> L[Research dashboard]
+    M[Exported model weights] --> H
+    M --> I
+```
 
-- **Frontend:** Static HTML5, CSS3 (Swiss-clinical flat UI), Vanilla JS (Vercel-ready, zero build step)
-- **Browser ML (CDN, zero tokens):** `@tensorflow/tfjs@4.22.0`, `@tensorflow-models/mobilenet@2.1.1`, `@tensorflow-models/coco-ssd@2.2.3`, `@tensorflow-models/blazeface@0.0.7`, `@tensorflow-models/handpose@0.0.7`, `@xenova/transformers@2.17.2`
-- **Colab Training:** Python 3.13, TensorFlow, scikit-learn, XGBoost, OpenCV, Pandas, Matplotlib
+## How it works
 
----
+1. **Input:** A visitor uploads an image for non-diagnostic analysis or selects an approved fingernail research sample.
+2. **Computer vision:** Pretrained models help identify image content and relevant regions. Eye images are supported only as a vision and colour-analysis demonstration, not by the fingernail regression model.
+3. **Region extraction:** Approved samples use original nail and skin bounding boxes. The reported preprocessing trims nail regions by 12% and skin regions by 10%.
+4. **Colour processing:** The robust pipeline uses skin-reference colour constancy with a Gray-World fallback, together with chromaticity and LAB/HSV features.
+5. **Feature extraction:** V3 uses the following ordered 16-dimensional vector:
 
-## Local Setup & Vercel Deployment
+| Group | Features |
+|---|---|
+| Chromaticity and ratios | `r_chrom`, `g_chrom`, `b_chrom`, `rg_ratio`, `rb_ratio`, `erythema` |
+| LAB | `a_mean`, `b_mean`, `a_std`, `b_std` |
+| HSV | `H_mean`, `S_mean`, `S_std` |
+| Nail-to-skin relative features | `rel_r_chrom`, `rel_L`, `rel_a` |
 
-1. **Run Locally** (serve over `http://localhost` so ES module imports and `fetch('./evaluation_report_v3.json')` work):
-   ```bash
-   cd d:\anemia-detect\anemia-detect
-   python -m http.server 8080
-   ```
-   Open `http://localhost:8080`.
-2. **Deploy to Vercel**: Deploy `d:\anemia-detect\anemia-detect` as a static site (no build command or output directory override needed).
+6. **Inference:** The exported scaler and Ridge parameters reproduce the trained regression calculation for approved samples.
+7. **Presentation:** Personal uploads receive only image recognition, colour and quality information. Approved research samples may display experimental output and laboratory reference values, with research limitations. The analytics dashboard presents aggregate evaluation metrics.
 
----
+## Dataset
 
-## Project Structure
+**Dataset of human skin and fingernails images for non-invasive haemoglobin level assessment**, Yakimov et al.
+
+- Dataset DOI: [10.6084/m9.figshare.25867432](https://doi.org/10.6084/m9.figshare.25867432)
+- Supporting repository: [biophotonics-msu/photo-haemoglobin](https://github.com/biophotonics-msu/photo-haemoglobin)
+- Reported license: CC0 1.0
+- Unique patients: 250
+- Reported training/evaluation samples: 750 (not necessarily 750 independent patients)
+- V3 development group: 212 patients
+- V3 held-out group: 38 patients
+- Reported patient overlap: 0
+
+Metadata fields include `PATIENT_ID`, `MEASUREMENT_DATE`, `HB_LEVEL_GperL`, `NAIL_BOUNDING_BOXES` and `SKIN_BOUNDING_BOXES`. Hemoglobin labels are converted from g/L to g/dL by dividing by 10.
+
+```mermaid
+pie showData
+    title V3 patient distribution
+    "Development" : 212
+    "Held-out evaluation" : 38
+```
+
+## Model training
+
+### Training workflow
+
+```mermaid
+flowchart TD
+    A[Research dataset] --> B[Metadata and image matching]
+    B --> C[Unit conversion and ROI extraction]
+    C --> D[Patient-independent split]
+    D --> E[Development patients]
+    D --> F[Held-out patients]
+    E --> G[Five-fold grouped cross-validation]
+    G --> H[Training-fold preprocessing and augmentation]
+    H --> I[Feature extraction and model fitting]
+    I --> J[Development model selection]
+    J --> K[Fit selected configuration]
+    K --> L[Held-out evaluation]
+    F --> L
+    K --> M[Export trained parameters]
+    L --> N[Evaluation report]
+    M --> O[Browser research inference]
+```
+
+### V1 — Initial baseline
+
+The initial experiment compared MobileNet V2 transfer learning with a colour-based Ridge baseline. The dataset report lists 525 training, 111 validation and 114 test samples. The simpler baseline achieved lower error than MobileNet.
+
+### V2 — Feature engineering and algorithm comparison
+
+V2 introduced normalized RGB, HSV and CIELAB features, annotated regions, patient-independent five-fold development cross-validation, and comparison of Ridge, SVR, Random Forest, XGBoost and combined MobileNet PCA + colour features. The report lists 636 development and 114 test samples. Ridge (Color) was the reported selected model; the combined model had a slightly lower development CV MAE, so the selection criterion should be documented explicitly in the notebook.
+
+### V3 — Illumination robustness
+
+V3 compared raw Ridge, illumination-invariant features, skin-reference colour constancy, and colour constancy plus augmentation. The selected robust configuration uses 16 features and Ridge alpha = 10. Training-only preprocessing and augmentation are intended to reduce sensitivity to brightness and colour casts. The report records 212 development and 38 held-out patients with no overlap.
+
+The robust configuration achieved a mean development CV MAE across simulated conditions of 1.7865 g/dL, compared with 2.0182 g/dL for the raw baseline. V3 was selected for consistency rather than the lowest clean-image error.
+
+## Evaluation results
+
+MAE measures average absolute error; RMSE penalizes larger errors; R² measures explained variation relative to a mean-value baseline. None is a diagnostic accuracy percentage.
+
+### Initial and subsequent experiments
+
+| Experiment / model | MAE (g/dL) ↓ | RMSE (g/dL) ↓ | R² ↑ |
+|---|---:|---:|---:|
+| V1 MobileNet V2 | 1.6405 | 2.2259 | 0.1701 |
+| V1 Ridge colour baseline | 1.5304 | 2.2001 | 0.1893 |
+| V2 Ridge (patient level) | 1.3215 | 1.7543 | 0.5002 |
+| V3 robust Ridge (clean, patient level) | 1.6083 | 2.1594 | 0.2426 |
+
+V1 aggregation is unspecified in its report; V2 and V3 patient-level results should not be treated as strictly comparable to V1. The V3 experiment also re-evaluates its own raw baseline, shown below.
+
+### V2 patient-level model comparison
+
+| Model | MAE (g/dL) | RMSE (g/dL) | R² |
+|---|---:|---:|---:|
+| Ridge (Color) | 1.3215 | 1.7543 | 0.5002 |
+| SVR (Color) | 1.3802 | 1.9525 | 0.3808 |
+| Random Forest (Color) | 1.4530 | 2.0031 | 0.3483 |
+| XGBoost (Color) | 1.4052 | 1.9354 | 0.3916 |
+| MobileNet PCA + Color | 1.4803 | 1.9918 | 0.3557 |
+
+### V3 lighting robustness — matched internal comparison
+
+| Simulated condition | Raw baseline MAE | Robust V3 MAE |
+|---|---:|---:|
+| Clean | 1.2792 | 1.6083 |
+| Dim (-25%) | 1.8839 | 1.6044 |
+| Bright (+25%) | 2.0810 | 1.7040 |
+| Warm cast | 2.0795 | 1.6229 |
+| Cool cast | 1.7605 | 1.6112 |
+| Gaussian blur | 1.2676 | 1.6179 |
+
+All errors are in g/dL. Worst-case MAE across these six conditions decreased by approximately 18.1%, while clean-image error increased. The result is a robustness trade-off, not a universal accuracy improvement.
+
+## Browser inference and verification
+
+The V3 JSON contains the ordered feature names, preprocessing configuration, scaler means, scaler scales, learned coefficients and intercept. The browser uses the trained parameters rather than random or synthetic outputs.
+
+Reported verification:
+
+- Five pre-extracted reference feature vectors matched Python predictions with maximum absolute difference approximately `6.878e-7`.
+- Two approved CC0 images with nail and skin crops were tested end to end; reported prediction differences were approximately `0.00389` and `0.0107` g/dL.
+- JavaScript syntax checks passed and the reported DOM ID audit found no missing IDs.
+- These are implementation consistency checks, not evidence of clinical accuracy.
+- Full live browser and mobile testing was not completed in the reported automated audit.
+
+## Project structure
+
+The following reflects the reported core files; exact layout may change during frontend polishing.
 
 ```text
-anemia-detect/
-├── index.html                  # App layout, Research Evaluation Dashboard, AI Calibration modal
-├── style.css                   # Responsive Swiss-clinical flat UI (phone & PC)
-├── app.js                      # Multi-model validation, V3/V2 feature extraction, charts & loaders
-├── evaluation_report.json      # V1 measured evaluation metrics
-├── evaluation_report_v2.json   # V2 measured evaluation metrics (Ridge, SVR, RF, XGBoost, MobileNet)
-├── evaluation_report_v3.json   # V3 measured evaluation metrics (robustness & patient audit)
-├── train_model.ipynb           # V1 Colab notebook
-├── train_model_v2.ipynb        # V2 Colab notebook
-├── train_model_v3.ipynb        # V3 Colab notebook
-├── nail.webp                   # Approved demo nail sample
-├── .gitignore                  # Blocks medical datasets, CSVs, zips, and tokens
-└── README.md                   # Project documentation
+404-Iron-Not-Found/
+├── index.html
+├── style.css
+├── app.js
+├── README.md
+├── train_model.ipynb
+├── train_model_v2.ipynb
+├── train_model_v3.ipynb
+├── evaluation_report_v2.json
+├── evaluation_report_v3.json
+├── models/
+│   ├── v3_weights.json
+│   └── reference_parity_check.json
+└── samples/
+    ├── approved_samples.json
+    ├── cc0_sample_low_2.jpg
+    └── cc0_sample_normal_1.jpg
 ```
+
+V2 weights are optional and were reported missing. Keep the V1 evaluation report and original training artifacts as research records. Do not commit the full dataset or unapproved personal images.
+
+## Installation and deployment
+
+### Run locally
+
+Prerequisites: Git, Python 3 and a modern browser. Internet access may be needed for pretrained model assets.
+
+```bash
+git clone https://github.com/code-by-adi7/404-Iron-Not-Found.git
+cd 404-Iron-Not-Found
+python -m http.server 8080
+```
+
+Open `http://localhost:8080`. Use an HTTP server rather than opening the HTML directly, because the application fetches JSON and image assets.
+
+### Reproduce training
+
+Open the relevant notebook in Google Colab, inspect its dependency and dataset setup cells, and run the notebook in order. A GPU is useful for MobileNet experiments. Save the evaluation report, trained Joblib artifact and exported JSON before disconnecting. Colab runtime storage is temporary; keep persistent backups. Reproduction may depend on library versions, dataset availability and the exact split and random seeds recorded in the notebooks.
+
+### Deploy to Vercel
+
+Import the GitHub repository into Vercel as a static project. Select the repository root containing `index.html` and retain relative asset paths. Confirm that the deployed site can load the model JSON, evaluation reports and approved samples. Test image analysis, research sample inference, error states and mobile layout. No live deployment URL is asserted here.
+
+## Limitations
+
+- Not clinically validated; no personal medical predictions or diagnostic recommendations.
+- Single dataset of 250 patients; no independent external clinical validation.
+- Simulated lighting perturbations do not establish real-world camera robustness.
+- Repeated internal evaluation is not equivalent to an untouched external test cohort.
+- V3 sacrifices some clean-image performance for improved consistency under tested lighting changes.
+- Fingernail-trained regression is not validated for conjunctival or other image types.
+- Image-to-feature parity was tested on only two approved images; small numerical differences remain.
+- Dataset diversity, camera generalization and subgroup performance require further investigation.
+- Final frontend and deployment testing remain to be confirmed.
+
+## Future scope
+
+- Independent external research evaluation with appropriately governed datasets.
+- More comprehensive camera and illumination robustness experiments.
+- Patient-level uncertainty and subgroup error analysis.
+- Expanded automated preprocessing parity and browser regression tests.
+- Accessible, responsive interface and clearer research visualizations.
+- Clinical collaboration and appropriate validation before considering any medical use.
+
+## References and credits
+
+- Yakimov et al., [research dataset](https://doi.org/10.6084/m9.figshare.25867432) and [supporting code](https://github.com/biophotonics-msu/photo-haemoglobin).
+- [scikit-learn](https://scikit-learn.org/), [OpenCV](https://opencv.org/), [TensorFlow](https://www.tensorflow.org/), [TensorFlow.js](https://www.tensorflow.org/js), [XGBoost](https://xgboost.readthedocs.io/), [CLIP](https://github.com/openai/CLIP).
+- Project repository: [code-by-adi7/404-Iron-Not-Found](https://github.com/code-by-adi7/404-Iron-Not-Found).
+
+**Author:** Adithya (code-by-adi7)
+
+Dataset licensing is distinct from application source-code licensing. Refer to the repository's license, if provided, for software reuse terms.
+
+---
+
+*404: Iron Not Found — an exploration of computer vision, colour science and supervised machine learning.*
