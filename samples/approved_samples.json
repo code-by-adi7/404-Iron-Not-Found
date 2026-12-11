@@ -1,0 +1,52 @@
+[
+  {
+    "id": "cc0_sample_low_2.jpg",
+    "label": "CC0 Sample #2 (Low Hb Cohort)",
+    "path": "./samples/cc0_sample_low_2.jpg",
+    "patient_id": "2",
+    "lab_hb_g_dl": 10.8,
+    "nail_tlbr": [
+      236,
+      503,
+      281,
+      556
+    ],
+    "skin_tlbr": [
+      252,
+      612,
+      294,
+      647
+    ],
+    "provenance": {
+      "dataset": "Dataset of human skin and fingernails images for non-invasive haemoglobin level assessment",
+      "authors": "Yakimov et al. (Scientific Data)",
+      "doi": "10.6084/m9.figshare.25867432",
+      "license": "CC0 1.0 Public Domain"
+    }
+  },
+  {
+    "id": "cc0_sample_normal_1.jpg",
+    "label": "CC0 Sample #1 (Normal Hb Cohort)",
+    "path": "./samples/cc0_sample_normal_1.jpg",
+    "patient_id": "1",
+    "lab_hb_g_dl": 13.4,
+    "nail_tlbr": [
+      251,
+      447,
+      302,
+      505
+    ],
+    "skin_tlbr": [
+      267,
+      586,
+      324,
+      627
+    ],
+    "provenance": {
+      "dataset": "Dataset of human skin and fingernails images for non-invasive haemoglobin level assessment",
+      "authors": "Yakimov et al. (Scientific Data)",
+      "doi": "10.6084/m9.figshare.25867432",
+      "license": "CC0 1.0 Public Domain"
+    }
+  }
+]

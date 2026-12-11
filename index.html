@@ -82,11 +82,8 @@
         <div class="ai-status-pill" id="model-status-bar" data-state="loading">
           <span class="status-dot" id="model-status-spinner"></span>
           <span id="model-status-text">Loading AI…</span>
-          <span class="model-mode-pill" id="model-mode-pill">Prior</span>
+          <span class="model-mode-pill" id="model-mode-pill">V3 Research</span>
         </div>
-        <button class="btn btn-ghost btn-sm" id="open-ml-modal-btn" type="button" title="Optional: calibrate AI with lab blood test results">
-          ⚙️ <span class="hide-xs">Calibrate AI</span>
-        </button>
       </div>
     </div>
   </header>
@@ -128,7 +125,12 @@
               <div class="upload-cta-row">
                 <button class="btn btn-primary btn-sm" id="browse-btn" type="button">📁 Choose Photo</button>
                 <label class="btn btn-outline btn-sm upload-camera-btn" for="camera-input">📷 Take Photo</label>
-                <button class="btn btn-secondary btn-sm" id="demo-nail-btn" type="button">🧪 Demo Nail Sample</button>
+              </div>
+              <div class="demo-sample-bar">
+                <select class="field-select demo-sample-select" id="approved-sample-select" aria-label="Select approved CC0 research sample">
+                  <option value="">Loading CC0 research samples…</option>
+                </select>
+                <button class="btn btn-secondary btn-sm" id="demo-nail-btn" type="button" disabled>🧪 Load CC0 Sample</button>
               </div>
             </div>
 
@@ -157,6 +159,9 @@
                 <img id="preview-img" src="" alt="Uploaded preview" draggable="false" />
                 <canvas id="heatmap-canvas" class="heatmap-canvas hidden" aria-hidden="true"></canvas>
                 <div class="roi-overlay" id="roi-overlay">
+                  <div class="skin-roi-box hidden" id="skin-roi-box" aria-label="Annotated Skin Reference ROI">
+                    <span class="skin-roi-label">SKIN REF</span>
+                  </div>
                   <div class="roi-box" id="roi-box" tabindex="0" role="region" aria-label="Adjustable Region of Interest">
                     <span class="roi-label">ROI</span>
                     <span class="roi-handle roi-handle-nw" data-handle="nw"></span>
@@ -353,20 +358,16 @@
             </p>
           </div>
           <div class="research-actions">
-            <button class="btn btn-outline btn-xs" id="load-v3-weights-btn" type="button">⚖️ Load v3_weights.json</button>
-            <input type="file" id="v3-weights-input" accept=".json,application/json" class="sr-only" />
-            <button class="btn btn-outline btn-xs" id="load-v2-weights-btn" type="button">⚖️ Load v2_weights.json</button>
-            <input type="file" id="v2-weights-input" accept=".json,application/json" class="sr-only" />
+            <span class="research-badge-ok" id="v3-status-tag">Loading V3 Weights…</span>
+            <span class="research-badge-muted" id="v2-status-tag">V2 Inference: Disabled (Metrics Only)</span>
             <button class="btn btn-outline btn-xs" id="load-eval-btn" type="button">📊 Load Report JSON</button>
             <input type="file" id="eval-file-input" accept=".json,application/json" class="sr-only" />
-            <button class="btn btn-outline btn-xs" id="load-tfjs-btn" type="button">📦 Load TF.js Model</button>
-            <input type="file" id="tfjs-files-input" multiple accept=".json,.bin" class="sr-only" />
           </div>
         </div>
 
         <div class="research-grid" id="research-metrics-grid">
           <div class="metric-cell">
-            <span class="metric-label">Evaluation Status</span>
+            <span class="metric-label">Evaluation &amp; Parity Status</span>
             <span class="metric-val" id="eval-status">Loading local reports…</span>
           </div>
           <div class="metric-cell">
@@ -382,7 +383,7 @@
             <span class="metric-val" id="eval-base-mae">—</span>
           </div>
           <div class="metric-cell">
-            <span class="metric-label">V1 MobileNet V2 (R² / MAE)</span>
+            <span class="metric-label">V2 MobileNet V2 (R² / MAE)</span>
             <span class="metric-val" id="eval-r2">—</span>
           </div>
           <div class="metric-cell">
@@ -418,66 +419,13 @@
         </div>
 
         <div class="research-limitations" role="note">
-          <strong>Research Limitations &amp; Clinical Status:</strong> External multi-site clinical validation has <strong>not</strong> been performed (`clinical_validated: false`).
-          V3 (`4_Ridge_Constancy_Plus_Aug`) trades clean-light R² (`0.2426` vs V2 `0.5027`) for substantially flatter error under dim, bright, and warm lighting (`1.60–1.70 g/dL` vs V2 `1.88–2.08 g/dL`).
-          Personal medical predictions and diagnostic recommendations are disabled.
+          <strong>Research Limitations &amp; Parity Distinction:</strong> External multi-site clinical validation has <strong>not</strong> been performed (<code>clinical_validated: false</code>).
+          <strong>Feature-vector parity</strong> (`6.88e-7` max diff on pre-extracted 16-d vectors) verifies exact Ridge scaling &amp; dot-product math; <strong>full image-to-feature parity</strong> (`~2.75e-3` g/dL on identical RGB crops) additionally includes browser canvas decoding, von Kries truncation, and OpenCV-matched LAB/HSV rounding.
+          V3 Ridge inference is restricted exclusively to <strong>approved CC0 fingernail dataset samples</strong>; arbitrary uploads and eye images receive non-diagnostic colour/quality telemetry only.
         </div>
       </section>
     </div>
   </main>
-
-  <!-- ── AI STUDIO MODAL (Training & Persistence) ─────────── -->
-  <div class="modal-backdrop hidden" id="ml-modal" role="dialog" aria-modal="true" aria-labelledby="ml-modal-title">
-    <div class="modal-card">
-      <div class="modal-header">
-        <div>
-          <h2 class="modal-title" id="ml-modal-title">⚙️ AI Calibration (Optional)</h2>
-          <p class="modal-sub">404: Iron Not Found works automatically out of the box. Use this only if you have real lab blood test (CBC) values to fine-tune the AI.</p>
-        </div>
-        <button class="btn btn-ghost btn-sm" id="close-ml-modal-btn" type="button" aria-label="Close">✕</button>
-      </div>
-
-      <div class="modal-body">
-        <div class="ml-badge-row">
-          <span>Active Mode:</span>
-          <span class="ml-panel-badge" id="ml-panel-badge">Default (Ready to use)</span>
-        </div>
-
-        <div class="ml-train-row">
-          <div class="field-group ml-hb-input-group">
-            <label class="field-label" for="label-hb-input">Known Blood Test Hb (g/dL)</label>
-            <input class="field-input" type="number" id="label-hb-input" min="4.0" max="20.0" step="0.1" value="12.5" />
-          </div>
-          <button class="btn btn-outline btn-sm" id="add-sample-btn" type="button" disabled>+ Save Photo as Sample</button>
-          <span class="sample-count-badge" id="sample-count-badge">0 samples</span>
-        </div>
-
-        <div class="ml-actions-row">
-          <button class="btn btn-secondary btn-sm" id="train-model-btn" type="button" disabled>⚡ Train AI on Samples</button>
-          <button class="btn btn-outline btn-sm" id="pretrain-btn" type="button" disabled>🎯 Load Built-in Calibration</button>
-          <button class="btn btn-outline btn-sm" id="reset-model-btn" type="button" disabled>↺ Reset to Default</button>
-        </div>
-
-        <div class="train-progress-wrap hidden" id="train-progress-wrap">
-          <div class="train-progress-track">
-            <div class="train-progress-fill" id="train-progress-fill"></div>
-          </div>
-          <p class="train-status-text" id="train-status-text">Training…</p>
-        </div>
-
-        <div class="ml-persist-section">
-          <p class="field-label">Backup &amp; Restore Trained Model (Browser Storage &amp; JSON File)</p>
-          <div class="ml-persist-row">
-            <button class="btn btn-outline btn-xs" id="save-idb-btn" type="button" disabled>💾 Save IndexedDB</button>
-            <button class="btn btn-outline btn-xs" id="load-idb-btn" type="button" disabled>📂 Load IndexedDB</button>
-            <button class="btn btn-outline btn-xs" id="export-json-btn" type="button" disabled>⬇ Export JSON</button>
-            <button class="btn btn-outline btn-xs" id="import-json-btn" type="button" disabled>⬆ Import JSON</button>
-            <input type="file" id="import-weights-input" accept=".json,application/json" class="sr-only" />
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
 
   <!-- ── FOOTER ─────────────────────────────────────────── -->
   <footer class="site-footer">

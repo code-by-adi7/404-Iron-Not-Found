@@ -75,7 +75,8 @@ const skinToneSelect = document.getElementById('skin-tone');
 const modelStatusBar = document.getElementById('model-status-bar');
 const modelStatusTxt = document.getElementById('model-status-text');
 const modelModePill = document.getElementById('model-mode-pill');
-const mlPanelBadge = document.getElementById('ml-panel-badge');
+const skinRoiBox = document.getElementById('skin-roi-box');
+const approvedSampleSelect = document.getElementById('approved-sample-select');
 
 /* Loading Screen & Result Summary */
 const loadingScreen = document.getElementById('loading-screen');
@@ -91,14 +92,10 @@ const hbScale = document.getElementById('hb-scale');
 const riskProbsEl = document.getElementById('risk-probs');
 
 /* Research Evaluation Dashboard */
-const loadV3WeightsBtn = document.getElementById('load-v3-weights-btn');
-const v3WeightsInput = document.getElementById('v3-weights-input');
-const loadV2WeightsBtn = document.getElementById('load-v2-weights-btn');
-const v2WeightsInput = document.getElementById('v2-weights-input');
+const v3StatusTag = document.getElementById('v3-status-tag');
+const v2StatusTag = document.getElementById('v2-status-tag');
 const loadEvalBtn = document.getElementById('load-eval-btn');
 const evalFileInput = document.getElementById('eval-file-input');
-const loadTfjsBtn = document.getElementById('load-tfjs-btn');
-const tfjsFilesInput = document.getElementById('tfjs-files-input');
 const evalStatusEl = document.getElementById('eval-status');
 const evalMaeEl = document.getElementById('eval-mae');
 const evalRmseEl = document.getElementById('eval-rmse');
@@ -108,25 +105,6 @@ const evalSplitsEl = document.getElementById('eval-splits');
 const robustnessChartCanvas = document.getElementById('robustness-chart-canvas');
 const modelCompTbody = document.getElementById('model-comp-tbody');
 
-/* AI Studio Modal */
-const mlModal = document.getElementById('ml-modal');
-const openMlModalBtn = document.getElementById('open-ml-modal-btn');
-const closeMlModalBtn = document.getElementById('close-ml-modal-btn');
-const labelHbInput = document.getElementById('label-hb-input');
-const addSampleBtn = document.getElementById('add-sample-btn');
-const sampleCountBadge = document.getElementById('sample-count-badge');
-const trainModelBtn = document.getElementById('train-model-btn');
-const pretrainBtn = document.getElementById('pretrain-btn');
-const resetModelBtn = document.getElementById('reset-model-btn');
-const trainProgressWrap = document.getElementById('train-progress-wrap');
-const trainProgressFill = document.getElementById('train-progress-fill');
-const trainStatusText = document.getElementById('train-status-text');
-const saveIdbBtn = document.getElementById('save-idb-btn');
-const loadIdbBtn = document.getElementById('load-idb-btn');
-const exportJsonBtn = document.getElementById('export-json-btn');
-const importJsonBtn = document.getElementById('import-json-btn');
-const importWeightsIn = document.getElementById('import-weights-input');
-
 /* ── Application State ──────────────────────────────────────── */
 let hasImage = false;
 let imageValidated = false;
@@ -134,6 +112,8 @@ let lastResult = null;
 let lastQuality = null;
 let lastDetection = null;
 let heatmapEnabled = false;
+let activeApprovedSample = null;
+let approvedSamples = [];
 
 let roi = { ...DEFAULT_ROI };
 let roiDebounceId = null;
@@ -145,12 +125,7 @@ let blazefaceModel = null;
 let handposeModel = null;
 let clipClassifier = null;
 let embeddingDim = 1280;
-let sequentialModel = null;
 let modelReady = false;
-let isModelTrained = false;
-let isTraining = false;
-let trainedSamplesCount = 0;
-const trainingSamples = [];
 
 /* ═══════════════════════════════════════════════════════════════
    1. TensorFlow.js & Multi-Model AI Initialization
@@ -213,17 +188,8 @@ async function initModels() {
   if (results[2].status === 'fulfilled') blazefaceModel = results[2].value;
   if (results[3].status === 'fulfilled') handposeModel = results[3].value;
 
-  const totalDim = embeddingDim + COLOR_DIM + META_DIM;
-  const loaded = await tryLoadFromIndexedDB(totalDim);
-  if (!loaded) {
-    sequentialModel = buildSequentialModel(totalDim);
-    isModelTrained = false;
-    trainedSamplesCount = 0;
-  }
-
   modelReady = true;
-  enableMLControls();
-  updateModelModeUI();
+  if (modelModePill) modelModePill.textContent = 'V3 Research';
   updateAnalyzeBtn();
 
   const activeDetectors = [mobilenetModel && 'MobileNet', cocoSsdModel && 'COCO-SSD', blazefaceModel && 'BlazeFace', handposeModel && 'Handpose'].filter(Boolean);
@@ -255,99 +221,15 @@ async function loadClipVisionModel() {
   }
 }
 
-function buildSequentialModel(inputDim) {
-  const model = tf.sequential();
-  model.add(tf.layers.dense({
-    inputShape: [inputDim],
-    units: 128,
-    activation: 'relu',
-    kernelInitializer: 'heNormal',
-    kernelRegularizer: tf.regularizers.l2({ l2: 1e-3 }),
-  }));
-  model.add(tf.layers.dropout({ rate: 0.3 }));
-  model.add(tf.layers.dense({
-    units: 64,
-    activation: 'relu',
-    kernelInitializer: 'heNormal',
-    kernelRegularizer: tf.regularizers.l2({ l2: 1e-3 }),
-  }));
-  model.add(tf.layers.dropout({ rate: 0.2 }));
-  model.add(tf.layers.dense({
-    units: 5,
-    activation: 'linear',
-    kernelRegularizer: tf.regularizers.l2({ l2: 1e-4 }),
-  }));
-
-  compileSequentialModel(model);
-  return model;
-}
-
-function compileSequentialModel(model) {
-  model.compile({
-    optimizer: tf.train.adam(0.002),
-    loss: combinedHbRiskLoss,
-  });
-}
-
-function combinedHbRiskLoss(yTrue, yPred) {
-  return tf.tidy(() => {
-    const hbTrue = yTrue.slice([0, 0], [-1, 1]);
-    const hbPred = tf.sigmoid(yPred.slice([0, 0], [-1, 1]));
-    const hbLoss = tf.losses.meanSquaredError(hbTrue, hbPred);
-
-    const riskTrue = yTrue.slice([0, 1], [-1, 4]);
-    const riskPred = yPred.slice([0, 1], [-1, 4]);
-    const riskLoss = tf.losses.softmaxCrossEntropy(riskTrue, riskPred);
-
-    return hbLoss.add(riskLoss.mul(0.35));
-  });
-}
-
 function setModelStatus(state, text) {
   modelStatusTxt.textContent = text;
   modelStatusBar.dataset.state = state;
 }
 
-function updateModelModeUI() {
-  if (isModelTrained) {
-    const label = `Trained (${trainedSamplesCount})`;
-    modelModePill.textContent = label;
-    modelModePill.classList.add('is-trained');
-    mlPanelBadge.textContent = `Trained (${trainedSamplesCount} samples)`;
-  } else {
-    modelModePill.textContent = 'Prior';
-    modelModePill.classList.remove('is-trained');
-    mlPanelBadge.textContent = 'Prior Mode';
-  }
-}
-
-function enableMLControls() {
-  pretrainBtn.disabled = false;
-  resetModelBtn.disabled = false;
-  saveIdbBtn.disabled = false;
-  loadIdbBtn.disabled = false;
-  exportJsonBtn.disabled = false;
-  importJsonBtn.disabled = false;
-  updateTrainingButtons();
-}
-
-function updateTrainingButtons() {
-  addSampleBtn.disabled = !(hasImage && modelReady && !isTraining);
-  trainModelBtn.disabled = !(trainingSamples.length > 0 && modelReady && !isTraining);
-  sampleCountBadge.textContent = `${trainingSamples.length} sample${trainingSamples.length === 1 ? '' : 's'}`;
-}
-
 initModels();
 
-/* ── AI Studio Modal Controls ───────────────────────────────── */
-openMlModalBtn.addEventListener('click', () => mlModal.classList.remove('hidden'));
-closeMlModalBtn.addEventListener('click', () => mlModal.classList.add('hidden'));
-mlModal.addEventListener('click', (e) => {
-  if (e.target === mlModal) mlModal.classList.add('hidden');
-});
-
 /* ═══════════════════════════════════════════════════════════════
-   2. Upload, Preview & Interactive ROI Box
+   2. Upload, Approved CC0 Samples & Interactive ROI Boxes
    ═══════════════════════════════════════════════════════════════ */
 browseBtn.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -357,30 +239,64 @@ browseBtn.addEventListener('click', (e) => {
 if (demoNailBtn) {
   demoNailBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    loadSampleImageUrl('./nail.webp', 'Approved Nail Research Sample');
+    const selId = approvedSampleSelect?.value;
+    const sample = approvedSamples.find(s => s.id === selId) || approvedSamples[0];
+    if (!sample) {
+      showToast('⚠️ No approved CC0 sample loaded.');
+      return;
+    }
+    loadApprovedSample(sample);
   });
 }
 
-function loadSampleImageUrl(url, label) {
+function loadApprovedSample(sample) {
+  activeApprovedSample = sample;
   previewImg.onload = async () => {
-    roi = { ...DEFAULT_ROI };
+    const natW = previewImg.naturalWidth || previewImg.width;
+    const natH = previewImg.naturalHeight || previewImg.height;
+    if (sample.nail_tlbr && natW && natH) {
+      const [t, l, b, r] = sample.nail_tlbr;
+      roi = {
+        x: clamp(l / natW, 0, 1 - MIN_ROI_SIZE),
+        y: clamp(t / natH, 0, 1 - MIN_ROI_SIZE),
+        w: clamp((r - l) / natW, MIN_ROI_SIZE, 1),
+        h: clamp((b - t) / natH, MIN_ROI_SIZE, 1),
+      };
+    } else {
+      roi = { ...DEFAULT_ROI };
+    }
     applyRoiBoxStyles();
+    applySkinRoiOverlay(sample.skin_tlbr, natW, natH);
+
     qualityBar.classList.remove('hidden');
     detectBanner.classList.remove('hidden');
     detectBanner.classList.remove('is-valid', 'is-invalid');
     detectIcon.textContent = '🧪';
-    detectTitle.textContent = `Loading ${label}…`;
-    detectDesc.textContent = 'Running multi-model validation & quality checks.';
+    detectTitle.textContent = `Loading ${sample.label}…`;
+    detectDesc.textContent = `CC0 Public Domain (${sample.provenance?.doi || '10.6084/m9.figshare.25867432'}) · Annotated Nail & Skin ROIs applied.`;
     await evaluateImageAndQuality(true);
     if (heatmapEnabled) scheduleHeatmapRender();
-    updateTrainingButtons();
   };
-  previewImg.src = url;
+  previewImg.src = sample.path;
   uploadIdle.classList.add('hidden');
   uploadPreview.classList.remove('hidden');
   hasImage = true;
   imageValidated = false;
   updateAnalyzeBtn();
+}
+
+function applySkinRoiOverlay(skinTlbr, natW, natH) {
+  if (!skinRoiBox) return;
+  if (!skinTlbr || !natW || !natH) {
+    skinRoiBox.classList.add('hidden');
+    return;
+  }
+  const [t, l, b, r] = skinTlbr;
+  skinRoiBox.style.left = `${clamp((l / natW) * 100, 0, 100).toFixed(2)}%`;
+  skinRoiBox.style.top = `${clamp((t / natH) * 100, 0, 100).toFixed(2)}%`;
+  skinRoiBox.style.width = `${clamp(((r - l) / natW) * 100, 1, 100).toFixed(2)}%`;
+  skinRoiBox.style.height = `${clamp(((b - t) / natH) * 100, 1, 100).toFixed(2)}%`;
+  skinRoiBox.classList.remove('hidden');
 }
 
 uploadZone.addEventListener('click', (e) => {
@@ -413,6 +329,8 @@ function handleFile(file) {
 
   const reader = new FileReader();
   reader.onload = (e) => {
+    activeApprovedSample = null;
+    applySkinRoiOverlay(null, 0, 0);
     previewImg.onload = async () => {
       roi = { ...DEFAULT_ROI };
       applyRoiBoxStyles();
@@ -424,7 +342,6 @@ function handleFile(file) {
       detectDesc.textContent = 'Checking with Handpose, BlazeFace, COCO-SSD & MobileNet.';
       await evaluateImageAndQuality(true);
       if (heatmapEnabled) scheduleHeatmapRender();
-      updateTrainingButtons();
     };
     previewImg.src = e.target.result;
     uploadIdle.classList.add('hidden');
@@ -453,6 +370,8 @@ function clearCurrentImage() {
   heatmapToggleBtn.textContent = '🔥 Heatmap';
   hasImage = false;
   imageValidated = false;
+  activeApprovedSample = null;
+  applySkinRoiOverlay(null, 0, 0);
   lastQuality = null;
   lastDetection = null;
   fileInput.value = '';
@@ -460,7 +379,6 @@ function clearCurrentImage() {
   autoSourceHint.textContent = 'Auto-detected from photo';
   updateSourceLock(null);
   updateAnalyzeBtn();
-  updateTrainingButtons();
 }
 
 /* ── ROI Box Pointer Drag & Resize ──────────────────────────── */
@@ -635,7 +553,7 @@ function updateAnalyzeBtn() {
   const mismatch =
     (lastDetection?.valid && lastDetection.type === 'nail' && src !== 'nail') ||
     (lastDetection?.valid && lastDetection.type === 'eye' && src === 'nail');
-  const ready = hasImage && imageValidated && modelReady && !isTraining && src !== null && !mismatch;
+  const ready = hasImage && imageValidated && modelReady && src !== null && !mismatch;
   analyzeBtn.disabled = !ready;
 }
 
@@ -1286,9 +1204,9 @@ function vonKriesColourConstancyBytes(nailData, skinData = null) {
 
   const out = new Uint8ClampedArray(nailData.length);
   for (let i = 0; i < nailData.length; i += 4) {
-    out[i]     = Math.min(255, Math.max(0, Math.round(nailData[i] * gR)));
-    out[i + 1] = Math.min(255, Math.max(0, Math.round(nailData[i + 1] * gG)));
-    out[i + 2] = Math.min(255, Math.max(0, Math.round(nailData[i + 2] * gB)));
+    out[i]     = Math.min(255, Math.max(0, Math.trunc(nailData[i] * gR)));
+    out[i + 1] = Math.min(255, Math.max(0, Math.trunc(nailData[i + 1] * gG)));
+    out[i + 2] = Math.min(255, Math.max(0, Math.trunc(nailData[i + 2] * gB)));
     out[i + 3] = 255;
   }
   return out;
@@ -1385,26 +1303,6 @@ function predictRidgeFromWeights(features, weightsObj) {
   return sum;
 }
 
-async function predictWithSequentialModel(featureVector) {
-  let predTensor = null;
-  try {
-    predTensor = tf.tidy(() => {
-      const x = tf.tensor2d(featureVector, [1, featureVector.length]);
-      const out = sequentialModel.predict(x);
-      const hbNorm = tf.sigmoid(out.slice([0, 0], [1, 1])).squeeze();
-      const probs = tf.softmax(out.slice([0, 1], [1, 4])).squeeze();
-      return tf.concat([hbNorm.reshape([1]), probs]);
-    });
-    const arr = await predTensor.data();
-    return {
-      hb: clamp(5.0 + arr[0] * 13.0, 5.0, 18.0),
-      probs: { severe: arr[1], moderate: arr[2], mild: arr[3], normal: arr[4] },
-    };
-  } finally {
-    if (predTensor) predTensor.dispose();
-  }
-}
-
 function classifyRisk(hb) {
   if (hb >= 12.0) return { label: 'Normal', cls: 'normal', emoji: '✅', idx: 3 };
   if (hb >= 11.0) return { label: 'Mild Anemia', cls: 'mild', emoji: '🟡', idx: 2 };
@@ -1465,9 +1363,33 @@ function resolveConditions(imgEl, colorFeat, quality) {
   return { lighting, skinTone, lightingAuto, skinAuto };
 }
 
+function getAnnotatedCanvas(tlbr, innerTrim = 0) {
+  const natW = previewImg.naturalWidth || previewImg.width;
+  const natH = previewImg.naturalHeight || previewImg.height;
+  let [t, l, b, r] = tlbr;
+  t = Math.max(0, Math.min(natH - 1, t));
+  l = Math.max(0, Math.min(natW - 1, l));
+  b = Math.max(0, Math.min(natH, b));
+  r = Math.max(0, Math.min(natW, r));
+  if (innerTrim > 0) {
+    const dh = Math.floor((b - t) * innerTrim);
+    const dw = Math.floor((r - l) * innerTrim);
+    if ((b - t - 2 * dh) >= 10 && (r - l - 2 * dw) >= 10) {
+      t += dh; b -= dh; l += dw; r -= dw;
+    }
+  }
+  const sw = Math.max(8, r - l);
+  const sh = Math.max(8, b - t);
+  const canvas = document.createElement('canvas');
+  canvas.width = sw;
+  canvas.height = sh;
+  canvas.getContext('2d').drawImage(previewImg, l, t, sw, sh, 0, 0, sw, sh);
+  return canvas;
+}
+
 /* ── Analyze Button Handler ─────────────────────────────────── */
 analyzeBtn.addEventListener('click', async () => {
-  if (!hasImage || !imageValidated || !modelReady || isTraining || !getSelectedSource()) return;
+  if (!hasImage || !imageValidated || !modelReady || !getSelectedSource()) return;
 
   analyzeLabel.textContent = 'Analyzing…';
   analyzeSpinner.classList.remove('hidden');
@@ -1479,28 +1401,35 @@ analyzeBtn.addEventListener('click', async () => {
     const colorFeat = await extractRoiColorFeatures(roiCanvas);
     const { lighting, skinTone, lightingAuto, skinAuto } = resolveConditions(previewImg, colorFeat, lastQuality);
 
-    // Exact V3 (16-d colour constancy) and V2 (26-d raw) Python-matched feature extraction
-    const v3Feat = extractPythonMatchedFeatures(roiCanvas, null, 'constancy');
-    const v2Feat = extractPythonMatchedFeatures(roiCanvas, null, 'raw');
-    const v3Pred = predictRidgeFromWeights(v3Feat, v3Weights);
-    const v2Pred = predictRidgeFromWeights(v2Feat, v2Weights);
+    // Restrict V3 Ridge inference strictly to approved CC0 fingernail research dataset samples
+    let v3Pred = null;
+    let engineMode = 'Non-Diagnostic Colorimetry & Quality Telemetry';
 
-    const engineMode = v3Weights
-      ? 'V3 Robust Ridge (Research Only)'
-      : 'ROI Telemetry Mode (Personal Predictions Disabled)';
+    if (activeApprovedSample && source === 'nail' && v3Weights) {
+      const nailCanvas = activeApprovedSample.nail_tlbr
+        ? getAnnotatedCanvas(activeApprovedSample.nail_tlbr, 0.12)
+        : getRoiCanvas(224);
+      const skinCanvas = activeApprovedSample.skin_tlbr
+        ? getAnnotatedCanvas(activeApprovedSample.skin_tlbr, 0.10)
+        : null;
+      const v3Feat = extractPythonMatchedFeatures(nailCanvas, skinCanvas, 'constancy');
+      v3Pred = predictRidgeFromWeights(v3Feat, v3Weights);
+      engineMode = 'Approved CC0 Sample · V3 Ridge Demo';
+    } else if (source !== 'nail') {
+      engineMode = 'Ocular CV Demonstration Only (No Regression Applied)';
+    }
 
     lastResult = {
       hb: null,
       v3ResearchOut: v3Pred,
-      v2ResearchOut: v2Pred,
-      risk: { label: 'Research Only', cls: 'normal', emoji: '🔬', idx: 3 },
+      approvedSample: activeApprovedSample,
+      risk: { label: 'Research Telemetry Only', cls: 'normal', emoji: '🔬', idx: 3 },
       source,
       lighting,
       skinTone,
       lightingAuto,
       skinAuto,
       features: colorFeat,
-      v3Features: v3Feat,
       quality: lastQuality,
       detection: lastDetection,
       roi: { ...roi },
@@ -1515,239 +1444,6 @@ analyzeBtn.addEventListener('click', async () => {
     analyzeLabel.textContent = 'Inspect ROI (Research Telemetry)';
     analyzeSpinner.classList.add('hidden');
     updateAnalyzeBtn();
-  }
-});
-
-/* ═══════════════════════════════════════════════════════════════
-   7. Trainable tf.sequential Workflow & Weight Persistence
-   ═══════════════════════════════════════════════════════════════ */
-addSampleBtn.addEventListener('click', async () => {
-  if (!hasImage || !modelReady || isTraining) return;
-  const source = getSelectedSource() || 'nail';
-  const hbVal = parseFloat(labelHbInput.value);
-  if (Number.isNaN(hbVal) || hbVal < 4.0 || hbVal > 20.0) {
-    showToast('⚠️ Enter a valid Lab Hb between 4.0 and 20.0 g/dL.');
-    return;
-  }
-
-  addSampleBtn.disabled = true;
-  try {
-    const roiCanvas = getRoiCanvas(224);
-    const colorFeat = await extractRoiColorFeatures(roiCanvas);
-    const { lighting, skinTone } = resolveConditions(previewImg, colorFeat, lastQuality);
-    const embVec = await extractMobileNetEmbedding(roiCanvas);
-    const featureVector = buildCombinedFeatureVector(embVec, colorFeat.normalizedVector, encodeMetadata(source, lighting, skinTone));
-    trainingSamples.push({ x: featureVector, hb: clamp(hbVal, 5.0, 18.0), riskIdx: classifyRisk(hbVal).idx });
-    updateTrainingButtons();
-    showToast(`✅ Added sample (${hbVal.toFixed(1)} g/dL).`);
-  } catch (err) {
-    console.error('Add sample error:', err);
-    showToast('⚠️ Failed to extract features.');
-  } finally {
-    updateTrainingButtons();
-  }
-});
-
-trainModelBtn.addEventListener('click', async () => {
-  if (trainingSamples.length === 0 || isTraining) return;
-  await runTraining(trainingSamples, 25, 'Training on samples');
-});
-
-pretrainBtn.addEventListener('click', () => {
-  showToast('ℹ️ Synthetic prior pre-training is disabled. Use real Colab weights.');
-});
-
-resetModelBtn.addEventListener('click', () => {
-  if (isTraining) return;
-  const totalDim = embeddingDim + COLOR_DIM + META_DIM;
-  if (sequentialModel) sequentialModel.dispose();
-  sequentialModel = buildSequentialModel(totalDim);
-  isModelTrained = false;
-  trainedSamplesCount = 0;
-  localStorage.removeItem(META_STORAGE_KEY);
-  updateModelModeUI();
-  showToast('↺ Model weights reset.');
-});
-
-async function runTraining(samples, epochs, label) {
-  isTraining = true;
-  updateAnalyzeBtn();
-  updateTrainingButtons();
-  trainProgressWrap.classList.remove('hidden');
-  trainProgressFill.style.width = '0%';
-  trainStatusText.textContent = `${label}…`;
-
-  let xs = null;
-  let ys = null;
-
-  try {
-    const dim = embeddingDim + COLOR_DIM + META_DIM;
-    const n = samples.length;
-    const xFlat = new Float32Array(n * dim);
-    const yFlat = new Float32Array(n * 5);
-
-    for (let i = 0; i < n; i++) {
-      xFlat.set(samples[i].x, i * dim);
-      yFlat[i * 5] = clamp((samples[i].hb - 5.0) / 13.0, 0, 1);
-      yFlat[i * 5 + 1 + samples[i].riskIdx] = 1.0;
-    }
-
-    xs = tf.tensor2d(xFlat, [n, dim]);
-    ys = tf.tensor2d(yFlat, [n, 5]);
-
-    await sequentialModel.fit(xs, ys, {
-      epochs,
-      batchSize: Math.min(8, n),
-      shuffle: true,
-      callbacks: {
-        onEpochEnd: async (epoch, logs) => {
-          const pct = Math.round(((epoch + 1) / epochs) * 100);
-          trainProgressFill.style.width = `${pct}%`;
-          trainStatusText.textContent = `${label}: Epoch ${epoch + 1}/${epochs} · Loss ${logs.loss.toFixed(4)}`;
-          await tf.nextFrame();
-        },
-      },
-    });
-
-    isModelTrained = true;
-    trainedSamplesCount += n;
-    updateModelModeUI();
-    await saveToIndexedDB(true);
-    showToast(`✅ Training complete & saved to IndexedDB.`);
-  } catch (err) {
-    console.error('Training error:', err);
-    showToast('⚠️ Training failed.');
-  } finally {
-    if (xs) xs.dispose();
-    if (ys) ys.dispose();
-    isTraining = false;
-    updateAnalyzeBtn();
-    updateTrainingButtons();
-  }
-}
-
-/* ── Persistence: indexeddb:// & JSON Export/Import ─────────── */
-async function saveToIndexedDB(silent = false) {
-  if (!sequentialModel) return;
-  try {
-    await sequentialModel.save(IDB_MODEL_URL);
-    localStorage.setItem(META_STORAGE_KEY, JSON.stringify({
-      inputDim: embeddingDim + COLOR_DIM + META_DIM,
-      isModelTrained,
-      trainedSamplesCount,
-      savedAt: new Date().toISOString(),
-    }));
-    if (!silent) showToast('💾 Saved weights to IndexedDB.');
-  } catch (err) {
-    console.error('IndexedDB save failed:', err);
-    if (!silent) showToast('⚠️ Could not save to IndexedDB.');
-  }
-}
-
-async function tryLoadFromIndexedDB(expectedDim, notify = false) {
-  try {
-    const models = await tf.io.listModels();
-    if (!models[IDB_MODEL_URL]) {
-      if (notify) showToast('ℹ️ No saved model found in IndexedDB.');
-      return false;
-    }
-
-    const loaded = await tf.loadLayersModel(IDB_MODEL_URL);
-    const loadedDim = loaded.inputs[0].shape[1];
-    if (loadedDim !== expectedDim) {
-      loaded.dispose();
-      if (notify) showToast(`⚠️ Saved model dim (${loadedDim}) mismatches (${expectedDim}).`);
-      return false;
-    }
-
-    compileSequentialModel(loaded);
-    if (sequentialModel) sequentialModel.dispose();
-    sequentialModel = loaded;
-
-    const metaRaw = localStorage.getItem(META_STORAGE_KEY);
-    if (metaRaw) {
-      const meta = JSON.parse(metaRaw);
-      isModelTrained = Boolean(meta.isModelTrained);
-      trainedSamplesCount = Number(meta.trainedSamplesCount) || 0;
-    } else {
-      isModelTrained = true;
-    }
-
-    updateModelModeUI();
-    if (notify) showToast('📂 Loaded weights from IndexedDB.');
-    return true;
-  } catch (err) {
-    console.warn('IndexedDB load failed:', err);
-    if (notify) showToast('⚠️ Failed to load from IndexedDB.');
-    return false;
-  }
-}
-
-saveIdbBtn.addEventListener('click', () => saveToIndexedDB(false));
-loadIdbBtn.addEventListener('click', () => tryLoadFromIndexedDB(embeddingDim + COLOR_DIM + META_DIM, true));
-
-exportJsonBtn.addEventListener('click', () => {
-  if (!sequentialModel) return;
-  const serialized = {
-    app: '404: Iron Not Found',
-    version: 1,
-    inputDim: embeddingDim + COLOR_DIM + META_DIM,
-    isModelTrained,
-    trainedSamplesCount,
-    exportedAt: new Date().toISOString(),
-    weights: sequentialModel.getWeights().map(w => ({
-      shape: w.shape,
-      dtype: w.dtype,
-      data: Array.from(w.dataSync()),
-    })),
-  };
-
-  const blob = new Blob([JSON.stringify(serialized)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `hemoscan-weights-${new Date().toISOString().slice(0, 10)}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
-  showToast('⬇ Exported JSON weights.');
-});
-
-importJsonBtn.addEventListener('click', () => importWeightsIn.click());
-
-importWeightsIn.addEventListener('change', async () => {
-  const file = importWeightsIn.files[0];
-  importWeightsIn.value = '';
-  if (!file) return;
-
-  try {
-    const parsed = JSON.parse(await file.text());
-    const expectedDim = embeddingDim + COLOR_DIM + META_DIM;
-
-    if (!parsed || !Array.isArray(parsed.weights) || parsed.inputDim !== expectedDim) {
-      showToast(`⚠️ Invalid weights file or inputDim mismatch (expected ${expectedDim}).`);
-      return;
-    }
-
-    if (parsed.weights.length !== sequentialModel.getWeights().length) {
-      showToast('⚠️ Weight tensor count mismatch.');
-      return;
-    }
-
-    const tensors = parsed.weights.map(w => tf.tensor(w.data, w.shape, w.dtype || 'float32'));
-    try {
-      sequentialModel.setWeights(tensors);
-    } finally {
-      tensors.forEach(t => t.dispose());
-    }
-
-    isModelTrained = Boolean(parsed.isModelTrained ?? true);
-    trainedSamplesCount = Number(parsed.trainedSamplesCount) || 0;
-    updateModelModeUI();
-    await saveToIndexedDB(true);
-    showToast('⬆ Imported JSON weights & saved to IndexedDB.');
-  } catch (err) {
-    console.error('JSON weight import failed:', err);
-    showToast('⚠️ Failed to import JSON weights.');
   }
 });
 
@@ -1812,12 +1508,12 @@ function buildImagingNotes(r) {
   if (f) {
     notes.push(`🔬 <strong>ROI Colorimetry</strong>: Red chrom <b>${f.rChromaticity.toFixed(3)}</b> · R/G <b>${f.rgRatio.toFixed(2)}</b> · Erythema <b>${f.erythemaIndex.toFixed(2)}</b> · Lum <b>${f.luminance.toFixed(0)}</b>`);
   }
-  if (r.v3ResearchOut !== null || r.v2ResearchOut !== null) {
-    const v3Txt = r.v3ResearchOut !== null ? `V3 Robust Ridge (Default): <b>${r.v3ResearchOut.toFixed(2)}</b>` : 'V3: weights not loaded';
-    const v2Txt = r.v2ResearchOut !== null ? `V2 Raw Ridge: <b>${r.v2ResearchOut.toFixed(2)}</b>` : 'V2 Inference: disabled (historical metrics only)';
-    notes.push(`🧪 <strong>Research Model Telemetry (Non-Diagnostic)</strong>: ${v3Txt} · ${v2Txt}`);
+  if (r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null) {
+    notes.push(`🧪 <strong>Approved CC0 Nail Demo (V3 Ridge)</strong>: Model output <b>${r.v3ResearchOut.toFixed(2)} g/dL</b> vs. Dataset Lab Hb <b>${r.approvedSample.lab_hb_g_dl.toFixed(1)} g/dL</b> (DOI: ${r.approvedSample.provenance?.doi || '10.6084/m9.figshare.25867432'}, CC0)`);
+  } else if (r.source !== 'nail') {
+    notes.push('👁️ <strong>Ocular CV Demonstration Only</strong>: The V3 Ridge model was trained exclusively on fingernails and is not applied to eye images.');
   } else {
-    notes.push('⚖️ <strong>Model Weights</strong>: Load <code>v3_weights.json</code> in the Research Dashboard below to inspect raw regression telemetry.');
+    notes.push('🔒 <strong>Arbitrary Upload Policy</strong>: Numerical hemoglobin predictions are disabled for user-uploaded images. Only non-diagnostic colorimetry and quality metrics are shown.');
   }
   if (r.quality) {
     notes.push(`📷 <strong>Image Quality</strong>: ${r.quality.blurLabel} (Laplacian ${Math.round(r.quality.lapVar)}) · ${r.quality.exposureLabel} · ${r.quality.colorLabel}`);
@@ -1864,7 +1560,6 @@ shareBtn.addEventListener('click', () => {
 });
 
 /* ── Research Evaluation Dashboard Loaders & Charts ─────────── */
-let exportedKerasModel = null;
 let loadedV3Report = null;
 let loadedV2Report = null;
 
@@ -1999,26 +1694,33 @@ async function autoLoadLocalResearchArtifacts() {
   } catch {}
 
   try {
-    const [w3, w2, ref] = await Promise.allSettled([
+    const [w3, ref, smp] = await Promise.allSettled([
       fetch('./models/v3_weights.json').then(r => (r.ok ? r.json() : null)),
-      fetch('./models/v2_weights.json').then(r => (r.ok ? r.json() : null)),
       fetch('./models/reference_parity_check.json').then(r => (r.ok ? r.json() : null)),
+      fetch('./samples/approved_samples.json').then(r => (r.ok ? r.json() : null)),
     ]);
 
     if (w3.status === 'fulfilled' && w3.value?.coef) {
       v3Weights = w3.value;
-      if (loadV3WeightsBtn) loadV3WeightsBtn.textContent = '✅ V3 Weights Active';
+      if (v3StatusTag) v3StatusTag.textContent = '✅ V3 Weights Active (16-d)';
+    } else if (v3StatusTag) {
+      v3StatusTag.textContent = '⚠️ V3 Weights Not Found';
     }
 
-    if (w2.status === 'fulfilled' && w2.value?.coef) {
-      v2Weights = w2.value;
-      if (loadV2WeightsBtn) loadV2WeightsBtn.textContent = '✅ V2 Weights Active';
-    } else {
-      v2Weights = null;
-      if (loadV2WeightsBtn) {
-        loadV2WeightsBtn.textContent = '⚠️ V2 Weights Missing (Metrics Only)';
-        loadV2WeightsBtn.title = 'V2 inference disabled; historical V2 evaluation metrics remain displayed below.';
+    if (v2StatusTag) {
+      v2StatusTag.textContent = 'V2 Inference: Disabled (Historical Metrics Only)';
+    }
+
+    if (smp.status === 'fulfilled' && Array.isArray(smp.value) && smp.value.length > 0) {
+      approvedSamples = smp.value;
+      if (approvedSampleSelect) {
+        approvedSampleSelect.innerHTML = approvedSamples
+          .map(s => `<option value="${s.id}">${s.label}</option>`)
+          .join('');
       }
+      if (demoNailBtn) demoNailBtn.disabled = false;
+    } else if (approvedSampleSelect) {
+      approvedSampleSelect.innerHTML = '<option value="">No approved CC0 samples found</option>';
     }
 
     if (v3Weights && ref.status === 'fulfilled' && Array.isArray(ref.value?.features)) {
@@ -2031,45 +1733,13 @@ async function autoLoadLocalResearchArtifacts() {
         }
       });
       if (evalStatusEl) {
-        evalStatusEl.textContent = `V3 Default · Parity ${maxDiff.toExponential(2)} (Unvalidated)`;
+        evalStatusEl.textContent = `V3 Default · Vector Parity ${maxDiff.toExponential(2)} (Unvalidated)`;
       }
     }
   } catch {}
 }
 
 autoLoadLocalResearchArtifacts();
-
-if (loadV3WeightsBtn && v3WeightsInput) {
-  loadV3WeightsBtn.addEventListener('click', () => v3WeightsInput.click());
-  v3WeightsInput.addEventListener('change', async () => {
-    const f = v3WeightsInput.files[0]; v3WeightsInput.value = '';
-    if (!f) return;
-    try {
-      const parsed = JSON.parse(await f.text());
-      if (!Array.isArray(parsed.coef) || parsed.coef.length !== 16) {
-        showToast('⚠️ Expected 16-d V3 Ridge weights.'); return;
-      }
-      v3Weights = parsed;
-      showToast('⚖️ Loaded V3 Robust Ridge weights (16-d).');
-    } catch { showToast('⚠️ Invalid v3_weights.json.'); }
-  });
-}
-
-if (loadV2WeightsBtn && v2WeightsInput) {
-  loadV2WeightsBtn.addEventListener('click', () => v2WeightsInput.click());
-  v2WeightsInput.addEventListener('change', async () => {
-    const f = v2WeightsInput.files[0]; v2WeightsInput.value = '';
-    if (!f) return;
-    try {
-      const parsed = JSON.parse(await f.text());
-      if (!Array.isArray(parsed.coef) || parsed.coef.length !== 26) {
-        showToast('⚠️ Expected 26-d V2 Ridge weights.'); return;
-      }
-      v2Weights = parsed;
-      showToast('⚖️ Loaded V2 Raw Ridge weights (26-d).');
-    } catch { showToast('⚠️ Invalid v2_weights.json.'); }
-  });
-}
 
 if (loadEvalBtn && evalFileInput) {
   loadEvalBtn.addEventListener('click', () => evalFileInput.click());
@@ -2086,38 +1756,6 @@ if (loadEvalBtn && evalFileInput) {
     } catch (err) {
       console.error('Failed to parse report JSON:', err);
       showToast('⚠️ Invalid evaluation report JSON.');
-    }
-  });
-}
-
-if (loadTfjsBtn && tfjsFilesInput) {
-  loadTfjsBtn.addEventListener('click', () => tfjsFilesInput.click());
-  tfjsFilesInput.addEventListener('change', async () => {
-    const files = Array.from(tfjsFilesInput.files || []);
-    tfjsFilesInput.value = '';
-    if (files.length === 0) return;
-
-    const jsonFile = files.find(f => f.name.endsWith('.json'));
-    const binFiles = files.filter(f => f.name.endsWith('.bin'));
-    if (!jsonFile || binFiles.length === 0) {
-      showToast('⚠️ Select both model.json and its .bin weight file(s) together.');
-      return;
-    }
-
-    try {
-      const loaded = await tf.loadLayersModel(tf.io.browserFiles([jsonFile, ...binFiles]));
-      const inDim = loaded.inputs?.[0]?.shape?.[1];
-      if (inDim !== embeddingDim) {
-        loaded.dispose();
-        showToast(`⚠️ Model input dim (${inDim}) does not match MobileNet V2 (${embeddingDim}).`);
-        return;
-      }
-      if (exportedKerasModel) exportedKerasModel.dispose();
-      exportedKerasModel = loaded;
-      showToast(`📦 Loaded Colab TF.js model (${inDim}-d input) for research inspection.`);
-    } catch (err) {
-      console.error('Failed to load TF.js model files:', err);
-      showToast('⚠️ Failed to load TF.js model.json + .bin files.');
     }
   });
 }

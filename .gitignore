@@ -10,6 +10,8 @@ photo_data/
 *.jpeg
 *.png
 !demo image.png
+!samples/
+!samples/*.jpg
 
 # Credentials & environment secrets
 .env
