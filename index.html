@@ -98,8 +98,8 @@
       <!-- Compact Intro -->
       <section class="intro-bar">
         <div>
-          <h1 class="intro-title">Non-Invasive Anemia Screening</h1>
-          <p class="intro-sub">Upload a clear close-up of a <strong>fingernail bed</strong> or <strong>eye</strong>. AI automatically verifies the image and estimates hemoglobin.</p>
+          <h1 class="intro-title">Non-Invasive Hemoglobin Research Prototype</h1>
+          <p class="intro-sub">Experimental computer vision &amp; colorimetry evaluation. <strong>Personal medical predictions are disabled</strong> pending clinical validation.</p>
         </div>
       </section>
 
@@ -123,11 +123,12 @@
                   <path stroke-linecap="round" stroke-linejoin="round" d="M8 34l9-9 7 7 6-6 10 10" />
                 </svg>
               </div>
-              <p class="upload-title">Drop your photo here or browse</p>
-              <p class="upload-sub">Supports JPG, PNG, WEBP · 100% on-device</p>
+              <p class="upload-title">Drop a research sample photo or browse</p>
+              <p class="upload-sub">Supports JPG, PNG, WEBP · 100% on-device · Research demonstration only</p>
               <div class="upload-cta-row">
                 <button class="btn btn-primary btn-sm" id="browse-btn" type="button">📁 Choose Photo</button>
                 <label class="btn btn-outline btn-sm upload-camera-btn" for="camera-input">📷 Take Photo</label>
+                <button class="btn btn-secondary btn-sm" id="demo-nail-btn" type="button">🧪 Demo Nail Sample</button>
               </div>
             </div>
 
@@ -181,7 +182,11 @@
             </div>
             <div class="quality-item" id="quality-exposure">
               <span class="quality-dot"></span>
-              <span class="quality-text">Lighting: —</span>
+              <span class="quality-text">Brightness: —</span>
+            </div>
+            <div class="quality-item" id="quality-color">
+              <span class="quality-dot"></span>
+              <span class="quality-text">Color Cast: —</span>
             </div>
             <div class="quality-item" id="quality-tissue">
               <span class="quality-dot"></span>
@@ -246,7 +251,7 @@
 
           <!-- Primary Action -->
           <button class="btn btn-primary btn-full" id="analyze-btn" type="button" disabled>
-            <span id="analyze-label">Analyze Hemoglobin</span>
+            <span id="analyze-label">Inspect ROI (Research Telemetry)</span>
             <span class="spinner hidden" id="analyze-spinner" aria-hidden="true"></span>
           </button>
 
@@ -255,7 +260,7 @@
             <div class="results-divider"></div>
 
             <div class="hb-display">
-              <div class="hb-ring" id="hb-ring" aria-hidden="true">
+              <div class="hb-ring hidden" id="hb-ring" aria-hidden="true">
                 <svg class="ring-svg" viewBox="0 0 120 120">
                   <circle class="ring-track" cx="60" cy="60" r="50" />
                   <circle class="ring-fill" id="ring-fill" cx="60" cy="60" r="50" stroke-dasharray="314"
@@ -267,9 +272,9 @@
                 </div>
               </div>
               <div class="hb-meta">
-                <div class="risk-badge" id="risk-badge">--</div>
+                <div class="risk-badge" id="risk-badge">🔬 Research Telemetry Only</div>
                 <p class="hb-source-label" id="hb-source-label">Region: —</p>
-                <p class="hb-confidence" id="hb-confidence">Confidence: —</p>
+                <p class="hb-confidence" id="hb-confidence">Status: Experimental Prototype (Personal Predictions Disabled)</p>
               </div>
             </div>
 
@@ -278,8 +283,8 @@
               <p id="result-summary-text"></p>
             </div>
 
-            <!-- Severity Scale -->
-            <div class="hb-scale">
+            <!-- Severity Scale (hidden until clinically validated) -->
+            <div class="hb-scale hidden" id="hb-scale">
               <div class="scale-bar" aria-label="Hemoglobin severity scale">
                 <div class="scale-seg seg-severe" title="Severe (&lt;8 g/dL)"></div>
                 <div class="scale-seg seg-moderate" title="Moderate (8–10.9 g/dL)"></div>
@@ -292,8 +297,8 @@
               </div>
             </div>
 
-            <!-- Risk Probabilities -->
-            <div class="risk-probs" id="risk-probs">
+            <!-- Risk Probabilities (hidden until clinically validated) -->
+            <div class="risk-probs hidden" id="risk-probs">
               <h3 class="sub-heading">Risk Breakdown</h3>
               <div class="prob-list">
                 <div class="prob-row">
@@ -337,6 +342,87 @@
         </section>
 
       </div><!-- /.workspace-grid -->
+
+      <!-- RESEARCH EVALUATION DASHBOARD -->
+      <section class="research-dashboard" id="research-dashboard" aria-label="Scientific Evaluation Dashboard">
+        <div class="research-header">
+          <div>
+            <h2 class="card-title">Research Evaluation Dashboard (V3 Primary vs V2 Comparison)</h2>
+            <p class="research-sub">
+              Dataset: <code>10.6084/m9.figshare.25867432</code> (CC0) · 250 patients (212 dev / 38 held-out, 0 overlap)
+            </p>
+          </div>
+          <div class="research-actions">
+            <button class="btn btn-outline btn-xs" id="load-v3-weights-btn" type="button">⚖️ Load v3_weights.json</button>
+            <input type="file" id="v3-weights-input" accept=".json,application/json" class="sr-only" />
+            <button class="btn btn-outline btn-xs" id="load-v2-weights-btn" type="button">⚖️ Load v2_weights.json</button>
+            <input type="file" id="v2-weights-input" accept=".json,application/json" class="sr-only" />
+            <button class="btn btn-outline btn-xs" id="load-eval-btn" type="button">📊 Load Report JSON</button>
+            <input type="file" id="eval-file-input" accept=".json,application/json" class="sr-only" />
+            <button class="btn btn-outline btn-xs" id="load-tfjs-btn" type="button">📦 Load TF.js Model</button>
+            <input type="file" id="tfjs-files-input" multiple accept=".json,.bin" class="sr-only" />
+          </div>
+        </div>
+
+        <div class="research-grid" id="research-metrics-grid">
+          <div class="metric-cell">
+            <span class="metric-label">Evaluation Status</span>
+            <span class="metric-val" id="eval-status">Loading local reports…</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">V3 Robust Ridge (Clean)</span>
+            <span class="metric-val" id="eval-mae">—</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">V3 Robust Ridge (RMSE / R²)</span>
+            <span class="metric-val" id="eval-rmse">—</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">V2 Raw Ridge (Clean)</span>
+            <span class="metric-val" id="eval-base-mae">—</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">V1 MobileNet V2 (R² / MAE)</span>
+            <span class="metric-val" id="eval-r2">—</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">Dataset Split &amp; Audit</span>
+            <span class="metric-val" id="eval-splits">—</span>
+          </div>
+        </div>
+
+        <!-- Lighting Robustness Comparison Graph & Model Table -->
+        <div class="research-charts-row">
+          <div class="chart-panel">
+            <h3 class="sub-heading">Lighting &amp; Blur Robustness (Held-Out Patient MAE g/dL — Lower is Better)</h3>
+            <canvas id="robustness-chart-canvas" width="560" height="240" aria-label="Lighting robustness comparison chart"></canvas>
+          </div>
+          <div class="chart-panel">
+            <h3 class="sub-heading">Held-Out Model Comparison (Patient-Level)</h3>
+            <div class="comp-table-wrap">
+              <table class="comp-table" id="model-comp-table">
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th>Clean MAE</th>
+                    <th>Warm Cast MAE</th>
+                    <th>R² (Clean)</th>
+                  </tr>
+                </thead>
+                <tbody id="model-comp-tbody">
+                  <tr><td colspan="4">Loading evaluation_report_v3.json &amp; evaluation_report_v2.json…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="research-limitations" role="note">
+          <strong>Research Limitations &amp; Clinical Status:</strong> External multi-site clinical validation has <strong>not</strong> been performed (`clinical_validated: false`).
+          V3 (`4_Ridge_Constancy_Plus_Aug`) trades clean-light R² (`0.2426` vs V2 `0.5027`) for substantially flatter error under dim, bright, and warm lighting (`1.60–1.70 g/dL` vs V2 `1.88–2.08 g/dL`).
+          Personal medical predictions and diagnostic recommendations are disabled.
+        </div>
+      </section>
     </div>
   </main>
 

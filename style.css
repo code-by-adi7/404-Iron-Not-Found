@@ -738,7 +738,7 @@ body {
 /* Flat Quality Telemetry Strip */
 .quality-bar {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   border: 1px solid var(--c-border);
   margin-top: 0.75rem;
   background: var(--c-bg);
@@ -1120,6 +1120,139 @@ body {
   color: var(--c-text-2);
 }
 
+/* ─── RESEARCH EVALUATION DASHBOARD ────────────────────────── */
+.research-dashboard {
+  border-top: 1px solid var(--c-border);
+  padding: 1.5rem 0 2rem;
+}
+
+.research-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.research-sub {
+  font-size: 0.8rem;
+  color: var(--c-text-2);
+  margin-top: 0.2rem;
+}
+
+.research-sub code {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  padding: 0.08rem 0.35rem;
+}
+
+.research-actions {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.research-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border: 1px solid var(--c-border);
+  background: var(--c-bg);
+}
+
+.metric-cell {
+  padding: 0.75rem 0.9rem;
+  border-right: 1px solid var(--c-border);
+  border-bottom: 1px solid var(--c-border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.metric-cell:nth-child(3n) {
+  border-right: none;
+}
+
+.metric-cell:nth-last-child(-n+3) {
+  border-bottom: none;
+}
+
+.metric-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--c-text-3);
+}
+
+.metric-val {
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--c-text);
+}
+
+.research-charts-row {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.chart-panel {
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  padding: 0.9rem;
+}
+
+#robustness-chart-canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.comp-table-wrap {
+  overflow-x: auto;
+}
+
+.comp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+.comp-table th,
+.comp-table td {
+  text-align: left;
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.comp-table th {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  color: var(--c-text-3);
+}
+
+.comp-table td {
+  font-family: var(--font-mono);
+  color: var(--c-text);
+}
+
+.research-limitations {
+  margin-top: 1rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--c-border-2);
+  border-left: 3px solid var(--c-crimson);
+  background: var(--c-crimson-soft);
+  font-size: 0.8rem;
+  color: var(--c-text);
+  line-height: 1.5;
+}
+
 /* ─── MODAL (FLAT CALIBRATION DRAWER) ──────────────────────── */
 .modal-backdrop {
   position: fixed;
@@ -1320,6 +1453,20 @@ body {
 
   .conditions-row {
     grid-template-columns: 1fr;
+  }
+
+  .research-grid,
+  .research-charts-row {
+    grid-template-columns: 1fr;
+  }
+
+  .metric-cell {
+    border-right: none;
+    border-bottom: 1px solid var(--c-border);
+  }
+
+  .metric-cell:last-child {
+    border-bottom: none;
   }
 
   .results-actions {

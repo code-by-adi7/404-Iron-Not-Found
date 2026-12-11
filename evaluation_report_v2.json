@@ -1,0 +1,161 @@
+{
+  "app": "404: Iron Not Found",
+  "experiment": "train_model_v2 \u2014 Multimodal Colorimetry + Patient-Independent CV",
+  "dataset_title": "Dataset of human skin and fingernails images for non-invasive haemoglobin level assessment",
+  "dataset_doi": "10.6084/m9.figshare.25867432",
+  "license": "CC0",
+  "clinical_validated": false,
+  "embedding_dim": 1280,
+  "splits": {
+    "train_samples": 636,
+    "val_samples": 0,
+    "test_samples": 114,
+    "unique_patients": 250
+  },
+  "mobilenet_v2_transfer": {
+    "mae_g_dl": 1.7301,
+    "rmse_g_dl": 2.3954,
+    "r2": 0.0681
+  },
+  "baseline_ridge_color": {
+    "mae_g_dl": 1.3215,
+    "rmse_g_dl": 1.7543,
+    "r2": 0.5002
+  },
+  "best_model_name": "Ridge (Color)",
+  "cv_5fold_dev": {
+    "Ridge (Color)": {
+      "params": {
+        "alpha": 0.1
+      },
+      "cv_mae": 1.701172423362732,
+      "cv_rmse": 2.1731252670288086,
+      "cv_r2": 0.3230465888977051
+    },
+    "SVR (Color)": {
+      "params": {
+        "C": 0.5,
+        "epsilon": 0.3
+      },
+      "cv_mae": 1.7435045605786308,
+      "cv_rmse": 2.3465275750314736,
+      "cv_r2": 0.212934504102875
+    },
+    "RandomForest (Color)": {
+      "params": {
+        "max_depth": 4,
+        "min_samples_leaf": 3
+      },
+      "cv_mae": 1.7065870328300317,
+      "cv_rmse": 2.255218332679127,
+      "cv_r2": 0.27301083883905386
+    },
+    "XGBoost (Color)": {
+      "params": {
+        "max_depth": 2,
+        "learning_rate": 0.03
+      },
+      "cv_mae": 1.705553698539734,
+      "cv_rmse": 2.230829858779907,
+      "cv_r2": 0.28857051134109496
+    },
+    "Combined (MobileNet PCA + Color)": {
+      "params": {
+        "alpha": 150.0,
+        "pca_k": 16
+      },
+      "cv_mae": 1.6895804166793824,
+      "cv_rmse": 2.176648426055908,
+      "cv_r2": 0.3174781799316406
+    }
+  },
+  "held_out_test": {
+    "Ridge (Color)": {
+      "roi_level": {
+        "mae_g_dl": 1.3695,
+        "rmse_g_dl": 1.8622,
+        "r2": 0.4368
+      },
+      "patient_level": {
+        "mae_g_dl": 1.3215,
+        "rmse_g_dl": 1.7543,
+        "r2": 0.5002
+      }
+    },
+    "SVR (Color)": {
+      "roi_level": {
+        "mae_g_dl": 1.4033,
+        "rmse_g_dl": 1.9918,
+        "r2": 0.3557
+      },
+      "patient_level": {
+        "mae_g_dl": 1.3802,
+        "rmse_g_dl": 1.9525,
+        "r2": 0.3808
+      }
+    },
+    "RandomForest (Color)": {
+      "roi_level": {
+        "mae_g_dl": 1.5325,
+        "rmse_g_dl": 2.1109,
+        "r2": 0.2763
+      },
+      "patient_level": {
+        "mae_g_dl": 1.453,
+        "rmse_g_dl": 2.0031,
+        "r2": 0.3483
+      }
+    },
+    "XGBoost (Color)": {
+      "roi_level": {
+        "mae_g_dl": 1.4695,
+        "rmse_g_dl": 2.0563,
+        "r2": 0.3132
+      },
+      "patient_level": {
+        "mae_g_dl": 1.4052,
+        "rmse_g_dl": 1.9354,
+        "r2": 0.3916
+      }
+    },
+    "Combined (MobileNet PCA + Color)": {
+      "roi_level": {
+        "mae_g_dl": 1.5397,
+        "rmse_g_dl": 2.0595,
+        "r2": 0.3111
+      },
+      "patient_level": {
+        "mae_g_dl": 1.4803,
+        "rmse_g_dl": 1.9918,
+        "r2": 0.3557
+      }
+    }
+  },
+  "robustness_patient_level": {
+    "clean": {
+      "mae_g_dl": 1.3215,
+      "rmse_g_dl": 1.7543,
+      "r2": 0.5002
+    },
+    "dim_light_-25pct": {
+      "mae_g_dl": 2.1775,
+      "rmse_g_dl": 2.8959,
+      "r2": -0.362
+    },
+    "bright_light_+25pct": {
+      "mae_g_dl": 2.124,
+      "rmse_g_dl": 2.6256,
+      "r2": -0.1197
+    },
+    "warm_indoor_cast": {
+      "mae_g_dl": 2.2909,
+      "rmse_g_dl": 2.7086,
+      "r2": -0.1916
+    },
+    "gaussian_blur_5x5": {
+      "mae_g_dl": 1.3075,
+      "rmse_g_dl": 1.734,
+      "r2": 0.5116
+    }
+  }
+}

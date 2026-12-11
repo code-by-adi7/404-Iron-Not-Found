@@ -1,0 +1,31 @@
+# Sensitive data, downloaded medical datasets, and tokens — NEVER commit to GitHub
+data/
+datasets/
+photo_data/
+*.zip
+*.tar.gz
+*.csv
+*.parquet
+*.jpg
+*.jpeg
+*.png
+!demo image.png
+
+# Credentials & environment secrets
+.env
+.env.*
+*.pem
+*.key
+hf_token.txt
+secrets/
+
+# Python / Jupyter / Colab artifacts
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+venv/
+.venv/
+
+# Exported local weights (optional — verify dataset license before committing)
+tfjs_model/
+evaluation_report.json

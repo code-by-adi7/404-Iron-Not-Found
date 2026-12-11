@@ -1,0 +1,132 @@
+{
+  "app": "404: Iron Not Found",
+  "experiment": "train_model_v3 \u2014 Colour Constancy & Illumination Robustness",
+  "dataset_doi": "10.6084/m9.figshare.25867432",
+  "license": "CC0",
+  "clinical_validated": false,
+  "external_clinical_validation": "Not yet performed (internal held-out patient split only)",
+  "audit": {
+    "patient_overlap_dev_vs_holdout": 0,
+    "dev_patients": 212,
+    "holdout_patients": 38,
+    "preprocessing_fit_scope": "training_folds_only"
+  },
+  "development_cv_5fold": {
+    "1_Ridge_Raw_V2": {
+      "alpha": 1.0,
+      "cv_patient_level": {
+        "clean": 1.6817,
+        "dim_-25pct": 2.0697,
+        "bright_+25pct": 2.2907,
+        "warm_cast": 2.4467,
+        "cool_cast": 1.9417,
+        "blur_5x5": 1.6787,
+        "clean_r2": 0.345,
+        "mean_all_conditions_mae": 2.0182
+      }
+    },
+    "2_Ridge_IllumInvariant": {
+      "alpha": 50.0,
+      "cv_patient_level": {
+        "clean": 1.7197,
+        "dim_-25pct": 1.7653,
+        "bright_+25pct": 1.813,
+        "warm_cast": 2.0846,
+        "cool_cast": 1.8941,
+        "blur_5x5": 1.7194,
+        "clean_r2": 0.3063,
+        "mean_all_conditions_mae": 1.8327
+      }
+    },
+    "3_Ridge_SkinConstancy": {
+      "alpha": 10.0,
+      "cv_patient_level": {
+        "clean": 1.7852,
+        "dim_-25pct": 1.831,
+        "bright_+25pct": 1.9147,
+        "warm_cast": 1.8863,
+        "cool_cast": 1.8571,
+        "blur_5x5": 1.7852,
+        "clean_r2": 0.2142,
+        "mean_all_conditions_mae": 1.8433
+      }
+    },
+    "4_Ridge_Constancy_Plus_Aug": {
+      "alpha": 10.0,
+      "cv_patient_level": {
+        "clean": 1.7586,
+        "dim_-25pct": 1.8128,
+        "bright_+25pct": 1.8419,
+        "warm_cast": 1.7919,
+        "cool_cast": 1.7567,
+        "blur_5x5": 1.757,
+        "clean_r2": 0.2513,
+        "mean_all_conditions_mae": 1.7865
+      }
+    }
+  },
+  "independent_holdout_raw_v2": {
+    "clean": {
+      "mae_g_dl": 1.2792,
+      "rmse_g_dl": 1.7498,
+      "r2": 0.5027
+    },
+    "dim_-25pct": {
+      "mae_g_dl": 1.8839,
+      "rmse_g_dl": 2.6277,
+      "r2": -0.1214
+    },
+    "bright_+25pct": {
+      "mae_g_dl": 2.081,
+      "rmse_g_dl": 2.5736,
+      "r2": -0.0757
+    },
+    "warm_cast": {
+      "mae_g_dl": 2.0795,
+      "rmse_g_dl": 2.4539,
+      "r2": 0.0219
+    },
+    "cool_cast": {
+      "mae_g_dl": 1.7605,
+      "rmse_g_dl": 2.3565,
+      "r2": 0.0981
+    },
+    "blur_5x5": {
+      "mae_g_dl": 1.2676,
+      "rmse_g_dl": 1.7309,
+      "r2": 0.5134
+    }
+  },
+  "independent_holdout_robust_v3": {
+    "clean": {
+      "mae_g_dl": 1.6083,
+      "rmse_g_dl": 2.1594,
+      "r2": 0.2426
+    },
+    "dim_-25pct": {
+      "mae_g_dl": 1.6044,
+      "rmse_g_dl": 2.156,
+      "r2": 0.2451
+    },
+    "bright_+25pct": {
+      "mae_g_dl": 1.704,
+      "rmse_g_dl": 2.1899,
+      "r2": 0.2211
+    },
+    "warm_cast": {
+      "mae_g_dl": 1.6229,
+      "rmse_g_dl": 2.1914,
+      "r2": 0.22
+    },
+    "cool_cast": {
+      "mae_g_dl": 1.6112,
+      "rmse_g_dl": 2.203,
+      "r2": 0.2118
+    },
+    "blur_5x5": {
+      "mae_g_dl": 1.6179,
+      "rmse_g_dl": 2.1633,
+      "r2": 0.2399
+    }
+  }
+}

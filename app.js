@@ -22,6 +22,7 @@ const COLOR_DIM = 10;
 const META_DIM = SOURCES.length + LIGHTINGS.length + SKIN_TONES.length + 1; // 13
 const DEFAULT_ROI = { x: 0.175, y: 0.175, w: 0.65, h: 0.65 };
 const MIN_ROI_SIZE = 0.12;
+const CLINICAL_VALIDATED = false; // Personal medical predictions disabled until clinical validation is completed
 
 /* ── DOM References ─────────────────────────────────────────── */
 const uploadZone = document.getElementById('upload-zone');
@@ -48,7 +49,9 @@ const autoSourceHint = document.getElementById('auto-source-hint');
 const qualityBar = document.getElementById('quality-bar');
 const qualityBlurEl = document.getElementById('quality-blur');
 const qualityExpEl = document.getElementById('quality-exposure');
+const qualityColorEl = document.getElementById('quality-color');
 const qualityTissueEl = document.getElementById('quality-tissue');
+const demoNailBtn = document.getElementById('demo-nail-btn');
 
 const analyzeBtn = document.getElementById('analyze-btn');
 const analyzeLabel = document.getElementById('analyze-label');
@@ -83,6 +86,27 @@ const loadingTipBadge = document.getElementById('loading-tip-badge');
 const loadingTipText = document.getElementById('loading-tip-text');
 const resultSummaryBox = document.getElementById('result-summary-box');
 const resultSummaryText = document.getElementById('result-summary-text');
+const hbRing = document.getElementById('hb-ring');
+const hbScale = document.getElementById('hb-scale');
+const riskProbsEl = document.getElementById('risk-probs');
+
+/* Research Evaluation Dashboard */
+const loadV3WeightsBtn = document.getElementById('load-v3-weights-btn');
+const v3WeightsInput = document.getElementById('v3-weights-input');
+const loadV2WeightsBtn = document.getElementById('load-v2-weights-btn');
+const v2WeightsInput = document.getElementById('v2-weights-input');
+const loadEvalBtn = document.getElementById('load-eval-btn');
+const evalFileInput = document.getElementById('eval-file-input');
+const loadTfjsBtn = document.getElementById('load-tfjs-btn');
+const tfjsFilesInput = document.getElementById('tfjs-files-input');
+const evalStatusEl = document.getElementById('eval-status');
+const evalMaeEl = document.getElementById('eval-mae');
+const evalRmseEl = document.getElementById('eval-rmse');
+const evalR2El = document.getElementById('eval-r2');
+const evalBaseMaeEl = document.getElementById('eval-base-mae');
+const evalSplitsEl = document.getElementById('eval-splits');
+const robustnessChartCanvas = document.getElementById('robustness-chart-canvas');
+const modelCompTbody = document.getElementById('model-comp-tbody');
 
 /* AI Studio Modal */
 const mlModal = document.getElementById('ml-modal');
@@ -330,9 +354,38 @@ browseBtn.addEventListener('click', (e) => {
   fileInput.click();
 });
 
+if (demoNailBtn) {
+  demoNailBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    loadSampleImageUrl('./nail.webp', 'Approved Nail Research Sample');
+  });
+}
+
+function loadSampleImageUrl(url, label) {
+  previewImg.onload = async () => {
+    roi = { ...DEFAULT_ROI };
+    applyRoiBoxStyles();
+    qualityBar.classList.remove('hidden');
+    detectBanner.classList.remove('hidden');
+    detectBanner.classList.remove('is-valid', 'is-invalid');
+    detectIcon.textContent = '🧪';
+    detectTitle.textContent = `Loading ${label}…`;
+    detectDesc.textContent = 'Running multi-model validation & quality checks.';
+    await evaluateImageAndQuality(true);
+    if (heatmapEnabled) scheduleHeatmapRender();
+    updateTrainingButtons();
+  };
+  previewImg.src = url;
+  uploadIdle.classList.add('hidden');
+  uploadPreview.classList.remove('hidden');
+  hasImage = true;
+  imageValidated = false;
+  updateAnalyzeBtn();
+}
+
 uploadZone.addEventListener('click', (e) => {
   if (hasImage) return;
-  if (e.target.closest('.upload-camera-btn') || e.target.closest('#browse-btn')) return;
+  if (e.target.closest('.upload-camera-btn') || e.target.closest('#browse-btn') || e.target.closest('#demo-nail-btn')) return;
   fileInput.click();
 });
 
@@ -663,7 +716,8 @@ async function evaluateRoiQualityOnly() {
   const quality = await computeImageQuality(roiCanvas);
   lastQuality = quality;
   setQualityItem(qualityBlurEl, quality.blurState, `Sharpness: ${quality.blurLabel}`);
-  setQualityItem(qualityExpEl, quality.exposureState, `Lighting: ${quality.exposureLabel}`);
+  setQualityItem(qualityExpEl, quality.exposureState, `Brightness: ${quality.exposureLabel}`);
+  if (qualityColorEl) setQualityItem(qualityColorEl, quality.colorState, `Color Cast: ${quality.colorLabel}`);
 }
 
 async function evaluateImageAndQuality(autoSelectSource = false) {
@@ -680,7 +734,8 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
   imageValidated = detection.valid;
 
   setQualityItem(qualityBlurEl, quality.blurState, `Sharpness: ${quality.blurLabel}`);
-  setQualityItem(qualityExpEl, quality.exposureState, `Lighting: ${quality.exposureLabel}`);
+  setQualityItem(qualityExpEl, quality.exposureState, `Brightness: ${quality.exposureLabel}`);
+  if (qualityColorEl) setQualityItem(qualityColorEl, quality.colorState, `Color Cast: ${quality.colorLabel}`);
   setQualityItem(
     qualityTissueEl,
     detection.valid ? 'good' : 'bad',
@@ -888,15 +943,19 @@ async function computeImageQuality(canvas) {
       const darkFrac = gray.less(30).toFloat().mean();
       const clipFrac = gray.greater(245).toFloat().mean();
 
+      const rMean = r.mean();
+      const gMean = g.mean();
+      const bMean = b.mean();
+
       const kernel = tf.tensor4d([0, 1, 0, 1, -4, 1, 0, 1, 0], [3, 3, 1, 1]);
       const lap = tf.conv2d(gray.expandDims(0), kernel, 1, 'valid');
       const lapMean = lap.mean();
       const lapVar = lap.sub(lapMean).square().mean();
 
-      return tf.stack([meanLum, darkFrac, clipFrac, lapVar]);
+      return tf.stack([meanLum, darkFrac, clipFrac, lapVar, rMean, gMean, bMean]);
     });
 
-    const [meanLum, darkFrac, clipFrac, lapVar] = await statsTensor.data();
+    const [meanLum, darkFrac, clipFrac, lapVar, rMean, gMean, bMean] = await statsTensor.data();
 
     let blurState = 'good', blurLabel = 'Sharp';
     if (lapVar < 45) { blurState = 'bad'; blurLabel = 'Blurry'; }
@@ -907,7 +966,19 @@ async function computeImageQuality(canvas) {
     else if (meanLum > 215 || clipFrac > 0.30) { exposureState = 'bad'; exposureLabel = 'Too Bright'; }
     else if (meanLum < 75 || meanLum > 195) { exposureState = 'warn'; exposureLabel = meanLum < 75 ? 'Dim' : 'Bright'; }
 
-    return { meanLum, darkFrac, clipFrac, lapVar, blurState, blurLabel, exposureState, exposureLabel };
+    const maxCh = Math.max(rMean, gMean, bMean);
+    const minCh = Math.max(1, Math.min(rMean, gMean, bMean));
+    const colorCastRatio = maxCh / minCh;
+    let colorState = 'good', colorLabel = 'Neutral';
+    if (colorCastRatio > 2.05) {
+      colorState = 'bad';
+      colorLabel = rMean > bMean ? 'Strong Warm Cast' : 'Strong Cool Cast';
+    } else if (colorCastRatio > 1.55) {
+      colorState = 'warn';
+      colorLabel = rMean > bMean ? 'Mild Warm Cast' : 'Mild Cool Cast';
+    }
+
+    return { meanLum, darkFrac, clipFrac, lapVar, colorCastRatio, blurState, blurLabel, exposureState, exposureLabel, colorState, colorLabel };
   } finally {
     if (statsTensor) statsTensor.dispose();
   }
@@ -1153,8 +1224,159 @@ async function extractAllRoiFeatures(source, lighting, skinTone) {
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   6. Inference (tf.sequential + Clinical Prior)
+   6. Exact V3 & V2 Python-Matched Preprocessing + Ridge Inference
    ═══════════════════════════════════════════════════════════════ */
+let v3Weights = null; // { scaler_mean, scaler_scale, coef, intercept }
+let v2Weights = null;
+
+function rgbToLabOpenCV(r, g, b) {
+  // Exact D65 sRGB -> XYZ -> CIELAB scaled to OpenCV uint8 range (L*2.55, a+128, b+128)
+  const sr = r / 255, sg = g / 255, sb = b / 255;
+  const lr = sr <= 0.04045 ? sr / 12.92 : Math.pow((sr + 0.055) / 1.055, 2.4);
+  const lg = sg <= 0.04045 ? sg / 12.92 : Math.pow((sg + 0.055) / 1.055, 2.4);
+  const lb = sb <= 0.04045 ? sb / 12.92 : Math.pow((sb + 0.055) / 1.055, 2.4);
+
+  const X = (0.412453 * lr + 0.357580 * lg + 0.180423 * lb) / 0.950456;
+  const Y = (0.212671 * lr + 0.715160 * lg + 0.072169 * lb) / 1.000000;
+  const Z = (0.019334 * lr + 0.119193 * lg + 0.950227 * lb) / 1.088754;
+
+  const f = t => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(X), fy = f(Y), fz = f(Z);
+  const L = Y > 0.008856 ? 116 * Math.cbrt(Y) - 16 : 903.3 * Y;
+  const a = 500 * (fx - fy);
+  const bVal = 200 * (fy - fz);
+  return [L * 2.55, a + 128, bVal + 128];
+}
+
+function rgbToHsvOpenCV(r, g, b) {
+  // Exact OpenCV COLOR_RGB2HSV scaling (H in [0..180], S,V in [0..255])
+  const rf = r / 255, gf = g / 255, bf = b / 255;
+  const maxC = Math.max(rf, gf, bf), minC = Math.min(rf, gf, bf);
+  const diff = maxC - minC;
+  let H = 0;
+  if (diff > 1e-6) {
+    if (maxC === rf) H = 60 * (((gf - bf) / diff) % 6);
+    else if (maxC === gf) H = 60 * ((bf - rf) / diff + 2);
+    else H = 60 * ((rf - gf) / diff + 4);
+  }
+  if (H < 0) H += 360;
+  const S = maxC > 0 ? (diff / maxC) * 255 : 0;
+  const V = maxC * 255;
+  return [H / 2, S, V];
+}
+
+function vonKriesColourConstancyBytes(nailData, skinData = null) {
+  const ref = skinData || nailData;
+  let sR = 0, sG = 0, sB = 0;
+  const nRef = ref.length / 4;
+  for (let i = 0; i < ref.length; i += 4) {
+    sR += ref[i]; sG += ref[i + 1]; sB += ref[i + 2];
+  }
+  const mR = sR / nRef + 1e-5, mG = sG / nRef + 1e-5, mB = sB / nRef + 1e-5;
+  const gray = (mR + mG + mB) / 3;
+  const gR = gray / mR, gG = gray / mG, gB = gray / mB;
+
+  const out = new Uint8ClampedArray(nailData.length);
+  for (let i = 0; i < nailData.length; i += 4) {
+    out[i]     = Math.min(255, Math.max(0, Math.round(nailData[i] * gR)));
+    out[i + 1] = Math.min(255, Math.max(0, Math.round(nailData[i + 1] * gG)));
+    out[i + 2] = Math.min(255, Math.max(0, Math.round(nailData[i + 2] * gB)));
+    out[i + 3] = 255;
+  }
+  return out;
+}
+
+function extractPythonMatchedFeatures(nailCanvas, skinCanvas, mode) {
+  const ctx = nailCanvas.getContext('2d');
+  const rawBytes = ctx.getImageData(0, 0, nailCanvas.width, nailCanvas.height).data;
+  const skinBytes = skinCanvas
+    ? skinCanvas.getContext('2d').getImageData(0, 0, skinCanvas.width, skinCanvas.height).data
+    : null;
+
+  const bytes = mode === 'constancy' ? vonKriesColourConstancyBytes(rawBytes, skinBytes) : rawBytes;
+  const n = bytes.length / 4;
+
+  let sR = 0, sG = 0, sB = 0, sL = 0, sA = 0, sBv = 0, sH = 0, sS = 0, sV = 0;
+  const arrR = new Float32Array(n), arrG = new Float32Array(n), arrB = new Float32Array(n);
+  const arrL = new Float32Array(n), arrA = new Float32Array(n), arrBv = new Float32Array(n);
+  const arrS = new Float32Array(n), arrV = new Float32Array(n);
+
+  for (let i = 0, p = 0; i < bytes.length; i += 4, p++) {
+    const r = bytes[i], g = bytes[i + 1], b = bytes[i + 2];
+    const [L, a, bv] = rgbToLabOpenCV(r, g, b);
+    const [H, S, V] = rgbToHsvOpenCV(r, g, b);
+    arrR[p] = r; arrG[p] = g; arrB[p] = b;
+    arrL[p] = L; arrA[p] = a; arrBv[p] = bv;
+    arrS[p] = S; arrV[p] = V;
+    sR += r; sG += g; sB += b;
+    sL += L; sA += a; sBv += bv;
+    sH += H; sS += S; sV += V;
+  }
+
+  const stdOf = (arr, mean) => {
+    let acc = 0;
+    for (let i = 0; i < arr.length; i++) { const d = arr[i] - mean; acc += d * d; }
+    return Math.sqrt(acc / arr.length);
+  };
+
+  const Rm = sR / n, Gm = sG / n, Bm = sB / n;
+  const Rs = stdOf(arrR, Rm), Gs = stdOf(arrG, Gm), Bs = stdOf(arrB, Bm);
+  const tot = Rm + Gm + Bm + 1e-5;
+  const r_ch = Rm / tot, g_ch = Gm / tot, b_ch = Bm / tot;
+  const rg_rat = Rm / (Gm + 1.0), rb_rat = Rm / (Bm + 1.0);
+  const ery = (Rm - Gm) / (Rm + Gm + 1.0);
+
+  const Lraw = sL / n, araw = sA / n, braw = sBv / n;
+  const Lm = Lraw / 2.55, am = araw - 128.0, bm = braw - 128.0;
+  const Ls = stdOf(arrL, Lraw) / 2.55, a_s = stdOf(arrA, araw), bs = stdOf(arrBv, braw);
+
+  const Hm = (sH / n) / 180.0, Sm = (sS / n) / 255.0, Vm = (sV / n) / 255.0;
+  const Ss = stdOf(arrS, sS / n) / 255.0, Vs = stdOf(arrV, sV / n) / 255.0;
+
+  let rel_r_ch = 0.0, rel_L = 0.0, rel_a = 0.0;
+  if (skinBytes) {
+    const ns = skinBytes.length / 4;
+    let skR = 0, skG = 0, skB = 0, skL = 0, skA = 0;
+    for (let i = 0; i < skinBytes.length; i += 4) {
+      const r = skinBytes[i], g = skinBytes[i + 1], b = skinBytes[i + 2];
+      skR += r; skG += g; skB += b;
+      const [L, a] = rgbToLabOpenCV(r, g, b);
+      skL += L; skA += a;
+    }
+    const sRm = skR / ns, sGm = skG / ns, sBm = skB / ns;
+    const s_r_ch = sRm / (sRm + sGm + sBm + 1e-5);
+    const sLm = (skL / ns) / 2.55, sam = (skA / ns) - 128.0;
+    rel_r_ch = r_ch - s_r_ch; rel_L = Lm - sLm; rel_a = am - sam;
+  }
+
+  if (mode === 'raw') {
+    return new Float32Array([
+      Rm / 255, Gm / 255, Bm / 255, Rs / 128, Gs / 128, Bs / 128,
+      r_ch, g_ch, b_ch, rg_rat, rb_rat, ery,
+      Lm, am, bm, Ls, a_s, bs, Hm, Sm, Vm, Ss, Vs,
+      rel_r_ch, rel_L, rel_a
+    ]);
+  }
+  // Exact 16-d V3 illumination-invariant / colour-constancy feature order
+  return new Float32Array([
+    r_ch, g_ch, b_ch, rg_rat, rb_rat, ery,
+    am, bm, a_s, bs, Hm, Sm, Ss,
+    rel_r_ch, rel_L, rel_a
+  ]);
+}
+
+function predictRidgeFromWeights(features, weightsObj) {
+  if (!weightsObj || !Array.isArray(weightsObj.coef)) return null;
+  if (features.length !== weightsObj.coef.length) return null;
+  let sum = Number(weightsObj.intercept) || 0;
+  for (let i = 0; i < features.length; i++) {
+    const mu = weightsObj.scaler_mean[i] ?? 0;
+    const sc = weightsObj.scaler_scale[i] || 1;
+    sum += ((features[i] - mu) / sc) * weightsObj.coef[i];
+  }
+  return sum;
+}
+
 async function predictWithSequentialModel(featureVector) {
   let predTensor = null;
   try {
@@ -1173,59 +1395,6 @@ async function predictWithSequentialModel(featureVector) {
   } finally {
     if (predTensor) predTensor.dispose();
   }
-}
-
-function estimateHbClinicalPrior(feat, source, lighting, skinTone, quality) {
-  const { rChromaticity, luminance, rgRatio, saturation } = feat;
-
-  const sourceCalib = {
-    conjunctiva: { rChMin: 0.33, rChMax: 0.45, hbMin: 6.2, hbMax: 16.8, confBase: 82 },
-    nail:        { rChMin: 0.32, rChMax: 0.44, hbMin: 6.0, hbMax: 17.0, confBase: 76 },
-    sclera:      { rChMin: 0.33, rChMax: 0.45, hbMin: 6.2, hbMax: 16.8, confBase: 78 },
-  };
-  const c = sourceCalib[source] || sourceCalib.nail;
-
-  const rChClamped = clamp(rChromaticity, c.rChMin, c.rChMax);
-  const rChNorm = (rChClamped - c.rChMin) / (c.rChMax - c.rChMin);
-  let hb = c.hbMin + rChNorm * (c.hbMax - c.hbMin);
-
-  hb += -0.018 * Math.max(0, luminance - 145);
-  hb += 1.4 * (rgRatio - 1.15);
-  hb += 3.5 * (saturation - 0.12);
-
-  const lightAdj = { natural: 0, indoor: -0.45, flash: +0.35, low: -1.3 };
-  hb += lightAdj[lighting] ?? 0;
-
-  const skinAdj = { 'very-light': +0.25, 'light': 0, 'medium': -0.2, 'olive': -0.45, 'dark': -0.8 };
-  hb += skinAdj[skinTone] ?? 0;
-
-  hb = clamp(hb, 5.0, 18.0);
-
-  let conf = c.confBase;
-  if (luminance > 60 && luminance < 220) conf += 6;
-  if (saturation > 0.05 && saturation < 0.65) conf += 5;
-  if (lighting === 'natural') conf += 5;
-  if (lighting === 'low') conf -= 15;
-  if (lighting === 'flash') conf -= 8;
-  if (quality?.blurState === 'bad') conf -= 12;
-  if (quality?.exposureState === 'bad') conf -= 10;
-
-  conf = clamp(conf, 40, 95);
-  return { hb, confidence: conf, probs: softRiskProbsFromHb(hb) };
-}
-
-function softRiskProbsFromHb(hb) {
-  const centers = { severe: 6.8, moderate: 9.5, mild: 11.45, normal: 14.0 };
-  const sigma = 1.4;
-  const raw = {};
-  let sum = 0;
-  for (const [k, mu] of Object.entries(centers)) {
-    const w = Math.exp(-0.5 * Math.pow((hb - mu) / sigma, 2));
-    raw[k] = w;
-    sum += w;
-  }
-  for (const k of Object.keys(raw)) raw[k] /= (sum || 1);
-  return raw;
 }
 
 function classifyRisk(hb) {
@@ -1302,38 +1471,28 @@ analyzeBtn.addEventListener('click', async () => {
     const colorFeat = await extractRoiColorFeatures(roiCanvas);
     const { lighting, skinTone, lightingAuto, skinAuto } = resolveConditions(previewImg, colorFeat, lastQuality);
 
-    const embVec = await extractMobileNetEmbedding(roiCanvas);
-    const metaVec = encodeMetadata(source, lighting, skinTone);
-    const featureVector = buildCombinedFeatureVector(embVec, colorFeat.normalizedVector, metaVec);
+    // Exact V3 (16-d colour constancy) and V2 (26-d raw) Python-matched feature extraction
+    const v3Feat = extractPythonMatchedFeatures(roiCanvas, null, 'constancy');
+    const v2Feat = extractPythonMatchedFeatures(roiCanvas, null, 'raw');
+    const v3Pred = predictRidgeFromWeights(v3Feat, v3Weights);
+    const v2Pred = predictRidgeFromWeights(v2Feat, v2Weights);
 
-    const prior = estimateHbClinicalPrior(colorFeat, source, lighting, skinTone, lastQuality);
-    const nnOut = await predictWithSequentialModel(featureVector);
-
-    let finalHb, finalProbs, confidence, engineMode;
-    if (isModelTrained) {
-      finalHb = Math.round(nnOut.hb * 10) / 10;
-      finalProbs = nnOut.probs;
-      const topProb = Math.max(...Object.values(finalProbs));
-      confidence = Math.round(clamp(55 + topProb * 40, 45, 96));
-      engineMode = 'Trained Neural Net';
-    } else {
-      finalHb = Math.round(prior.hb * 10) / 10;
-      finalProbs = prior.probs;
-      confidence = prior.confidence;
-      engineMode = 'Clinical Prior';
-    }
+    const engineMode = v3Weights
+      ? 'V3 Robust Ridge (Research Only)'
+      : 'ROI Telemetry Mode (Personal Predictions Disabled)';
 
     lastResult = {
-      hb: finalHb,
-      confidence,
-      risk: classifyRisk(finalHb),
-      probs: finalProbs,
+      hb: null,
+      v3ResearchOut: v3Pred,
+      v2ResearchOut: v2Pred,
+      risk: { label: 'Research Only', cls: 'normal', emoji: '🔬', idx: 3 },
       source,
       lighting,
       skinTone,
       lightingAuto,
       skinAuto,
       features: colorFeat,
+      v3Features: v3Feat,
       quality: lastQuality,
       detection: lastDetection,
       roi: { ...roi },
@@ -1345,7 +1504,7 @@ analyzeBtn.addEventListener('click', async () => {
     console.error('Analysis error:', err);
     showToast('⚠️ Analysis failed. Please try again.');
   } finally {
-    analyzeLabel.textContent = 'Analyze Hemoglobin';
+    analyzeLabel.textContent = 'Inspect ROI (Research Telemetry)';
     analyzeSpinner.classList.add('hidden');
     updateAnalyzeBtn();
   }
@@ -1386,10 +1545,8 @@ trainModelBtn.addEventListener('click', async () => {
   await runTraining(trainingSamples, 25, 'Training on samples');
 });
 
-pretrainBtn.addEventListener('click', async () => {
-  if (isTraining) return;
-  const synthetic = generateClinicalPriorDataset(64);
-  await runTraining(synthetic, 20, 'Pre-training clinical prior');
+pretrainBtn.addEventListener('click', () => {
+  showToast('ℹ️ Synthetic prior pre-training is disabled. Use real Colab weights.');
 });
 
 resetModelBtn.addEventListener('click', () => {
@@ -1459,40 +1616,6 @@ async function runTraining(samples, epochs, label) {
     updateAnalyzeBtn();
     updateTrainingButtons();
   }
-}
-
-function generateClinicalPriorDataset(count) {
-  const ds = [];
-  for (let i = 0; i < count; i++) {
-    const source = SOURCES[i % SOURCES.length];
-    const lighting = LIGHTINGS[i % LIGHTINGS.length];
-    const skinTone = SKIN_TONES[i % SKIN_TONES.length];
-
-    const r = 110 + Math.random() * 125;
-    const g = 65 + Math.random() * 120;
-    const b = 55 + Math.random() * 110;
-    const total = r + g + b;
-    const rCh = r / total, gCh = g / total, rgRatio = r / (g || 1);
-    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    const maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
-    const sat = (maxC - minC) / (maxC || 1);
-    const ery = clamp(((r - g) / (r + g + 1) + 1) / 2, 0, 1);
-
-    const colorNormVec = new Float32Array([
-      r / 255, g / 255, b / 255, rCh, gCh, clamp(rgRatio / 3, 0, 1),
-      lum / 255, sat, 0.15, ery,
-    ]);
-    const embVec = new Float32Array(embeddingDim);
-    const metaVec = encodeMetadata(source, lighting, skinTone);
-    const x = buildCombinedFeatureVector(embVec, colorNormVec, metaVec);
-
-    const prior = estimateHbClinicalPrior(
-      { rChromaticity: rCh, luminance: lum, rgRatio, saturation: sat },
-      source, lighting, skinTone, null
-    );
-    ds.push({ x, hb: prior.hb, riskIdx: classifyRisk(prior.hb).idx });
-  }
-  return ds;
 }
 
 /* ── Persistence: indexeddb:// & JSON Export/Import ─────────── */
@@ -1621,43 +1744,52 @@ importWeightsIn.addEventListener('change', async () => {
 });
 
 /* ═══════════════════════════════════════════════════════════════
-   8. Render Results & Copy Report
+   8. Render Results, Research Telemetry & Evaluation Dashboard
    ═══════════════════════════════════════════════════════════════ */
 function renderResults(r) {
-  animateNumber(hbValue, r.hb);
-
-  const pct = Math.min(r.hb / 18, 1);
-  const circumference = 314;
-  ringFill.style.strokeDashoffset = circumference - pct * circumference;
-  const riskColors = { normal: '#16a34a', mild: '#eab308', moderate: '#ea580c', severe: '#dc2626' };
-  ringFill.style.stroke = riskColors[r.risk.cls];
-
-  riskBadge.textContent = `${r.risk.emoji} ${r.risk.label}`;
-  riskBadge.className = `risk-badge ${r.risk.cls}`;
-
   const sourceNames = { nail: 'Nail Bed', sclera: 'Eye Sclera', conjunctiva: 'Inner Eyelid' };
   hbSourceLabel.textContent = `Region: ${sourceNames[r.source]} · ${r.engineMode}`;
-  hbConfidence.textContent = `Confidence: ${r.confidence}%`;
 
-  const friendlyMessages = {
-    normal: `Your estimated hemoglobin (${r.hb.toFixed(1)} g/dL) looks healthy and within the normal range. No significant pallor signs were detected in this ${sourceNames[r.source].toLowerCase()} photo.`,
-    mild: `Your result (${r.hb.toFixed(1)} g/dL) suggests mild pallor, which can sometimes indicate slightly low hemoglobin. Consider iron-rich foods and check with a doctor if you feel tired or dizzy.`,
-    moderate: `Your result (${r.hb.toFixed(1)} g/dL) shows noticeable pallor consistent with moderate anemia. We recommend scheduling a routine blood test (CBC) with a healthcare provider to confirm.`,
-    severe: `Your result (${r.hb.toFixed(1)} g/dL) shows strong pallor that may indicate very low hemoglobin. Please seek prompt medical attention and a proper blood test.`,
-  };
-  if (resultSummaryBox && resultSummaryText) {
-    resultSummaryBox.className = `result-summary-box ${r.risk.cls}`;
-    resultSummaryText.textContent = friendlyMessages[r.risk.cls] || '';
-  }
+  if (!CLINICAL_VALIDATED) {
+    // Keep personal medical predictions disabled until clinical validation is completed
+    if (hbRing) hbRing.classList.add('hidden');
+    if (hbScale) hbScale.classList.add('hidden');
+    if (riskProbsEl) riskProbsEl.classList.add('hidden');
 
-  scaleMarker.style.left = `${clamp(((r.hb - 5) / 13) * 100, 0, 100)}%`;
+    riskBadge.textContent = '🔬 Research Telemetry Only';
+    riskBadge.className = 'risk-badge';
+    hbConfidence.textContent = 'Status: Experimental Prototype (Personal Predictions Disabled)';
 
-  for (const cls of ['normal', 'mild', 'moderate', 'severe']) {
-    const p = clamp((r.probs?.[cls] ?? 0) * 100, 0, 100);
-    const barEl = document.getElementById(`prob-bar-${cls}`);
-    const pctEl = document.getElementById(`prob-pct-${cls}`);
-    if (barEl) barEl.style.width = `${p.toFixed(1)}%`;
-    if (pctEl) pctEl.textContent = `${p.toFixed(0)}%`;
+    if (resultSummaryBox && resultSummaryText) {
+      resultSummaryBox.className = 'result-summary-box';
+      resultSummaryText.textContent =
+        'Personal hemoglobin predictions are disabled because this prototype has not completed clinical validation. ' +
+        'Below is non-diagnostic ROI color, quality, and MobileNet V2 feature telemetry.';
+    }
+  } else {
+    if (hbRing) hbRing.classList.remove('hidden');
+    if (hbScale) hbScale.classList.remove('hidden');
+    if (riskProbsEl) riskProbsEl.classList.remove('hidden');
+
+    animateNumber(hbValue, r.hb);
+    const pct = Math.min(r.hb / 18, 1);
+    const circumference = 314;
+    ringFill.style.strokeDashoffset = circumference - pct * circumference;
+    const riskColors = { normal: '#16a34a', mild: '#eab308', moderate: '#ea580c', severe: '#dc2626' };
+    ringFill.style.stroke = riskColors[r.risk.cls];
+
+    riskBadge.textContent = `${r.risk.emoji} ${r.risk.label}`;
+    riskBadge.className = `risk-badge ${r.risk.cls}`;
+    hbConfidence.textContent = 'Status: Evaluated Research Model';
+    scaleMarker.style.left = `${clamp(((r.hb - 5) / 13) * 100, 0, 100)}%`;
+
+    for (const cls of ['normal', 'mild', 'moderate', 'severe']) {
+      const p = clamp((r.probs?.[cls] ?? 0) * 100, 0, 100);
+      const barEl = document.getElementById(`prob-bar-${cls}`);
+      const pctEl = document.getElementById(`prob-pct-${cls}`);
+      if (barEl) barEl.style.width = `${p.toFixed(1)}%`;
+      if (pctEl) pctEl.textContent = `${p.toFixed(0)}%`;
+    }
   }
 
   buildImagingNotes(r);
@@ -1670,10 +1802,17 @@ function buildImagingNotes(r) {
   const f = r.features;
 
   if (f) {
-    notes.push(`🔬 <strong>Color Pallor</strong>: Red chrom <b>${f.rChromaticity.toFixed(3)}</b> · R/G <b>${f.rgRatio.toFixed(2)}</b> · Erythema <b>${f.erythemaIndex.toFixed(2)}</b>`);
+    notes.push(`🔬 <strong>ROI Colorimetry</strong>: Red chrom <b>${f.rChromaticity.toFixed(3)}</b> · R/G <b>${f.rgRatio.toFixed(2)}</b> · Erythema <b>${f.erythemaIndex.toFixed(2)}</b> · Lum <b>${f.luminance.toFixed(0)}</b>`);
+  }
+  if (r.v3ResearchOut !== null || r.v2ResearchOut !== null) {
+    const v3Txt = r.v3ResearchOut !== null ? `V3 Robust Ridge: <b>${r.v3ResearchOut.toFixed(2)}</b>` : 'V3: weights not loaded';
+    const v2Txt = r.v2ResearchOut !== null ? `V2 Raw Ridge: <b>${r.v2ResearchOut.toFixed(2)}</b>` : 'V2: weights not loaded';
+    notes.push(`🧪 <strong>Research Model Telemetry (Non-Diagnostic)</strong>: ${v3Txt} · ${v2Txt}`);
+  } else {
+    notes.push('⚖️ <strong>Model Weights</strong>: Download <code>v3_weights.json</code> &amp; <code>v2_weights.json</code> from Colab and load them in the Research Dashboard below to inspect raw regression outputs.');
   }
   if (r.quality) {
-    notes.push(`📷 <strong>Image Quality</strong>: ${r.quality.blurLabel} · ${r.quality.exposureLabel}`);
+    notes.push(`📷 <strong>Image Quality</strong>: ${r.quality.blurLabel} (Laplacian ${Math.round(r.quality.lapVar)}) · ${r.quality.exposureLabel} · ${r.quality.colorLabel}`);
   }
   if (r.lightingAuto || r.skinAuto) {
     const lightLabels = { natural: 'Natural Daylight', indoor: 'Indoor Light', flash: 'Camera Flash', low: 'Low Light' };
@@ -1683,13 +1822,8 @@ function buildImagingNotes(r) {
     if (r.skinAuto) parts.push(`Skin Tone: <b>${skinLabels[r.skinTone] || r.skinTone}</b>`);
     notes.push(`✨ <strong>Auto-Detected</strong>: ${parts.join(' · ')}`);
   }
-  if (r.lighting === 'low') notes.push('⚠️ Low light reduces accuracy. Natural daylight is recommended.');
-  if (r.lighting === 'flash') notes.push('📷 Flash can wash out pallor cues. Natural light is preferred.');
-  if (r.risk.cls === 'severe') {
-    notes.push('🚨 Estimated level suggests possible severe anemia. Seek medical evaluation.');
-  } else if (r.risk.cls === 'moderate') {
-    notes.push('🏥 Estimated level suggests moderate anemia. Consider a confirmatory blood test.');
-  }
+  if (r.lighting === 'low') notes.push('⚠️ Low light reduces ROI color fidelity. Natural daylight is recommended.');
+  if (r.lighting === 'flash') notes.push('📷 Flash can wash out ROI color cues. Natural light is preferred.');
 
   imagingNotes.innerHTML = notes.map(n => `<p>${n}</p>`).join('');
 }
@@ -1707,20 +1841,249 @@ shareBtn.addEventListener('click', () => {
   const f = r.features;
 
   const report = [
-    '=== 404: Iron Not Found Screening Report ===',
+    '=== 404: Iron Not Found — Research Telemetry Report ===',
     `Date: ${new Date().toLocaleString()}`,
-    `Mode: ${r.engineMode}`,
-    `Estimated Hemoglobin: ${r.hb} g/dL`,
-    `Risk Level:           ${r.risk.label} (${r.confidence}% confidence)`,
-    `Region:               ${sourceNames[r.source]}`,
-    ...(f ? [`Red Chromaticity: ${f.rChromaticity.toFixed(4)} | R/G: ${f.rgRatio.toFixed(3)}`] : []),
-    '⚠️ Research prototype only. Not for clinical diagnosis.',
+    `Status: Experimental Research Prototype (Personal Predictions Disabled)`,
+    `Region: ${sourceNames[r.source]}`,
+    ...(f ? [`Red Chromaticity: ${f.rChromaticity.toFixed(4)} | R/G: ${f.rgRatio.toFixed(3)} | Erythema: ${f.erythemaIndex.toFixed(3)}`] : []),
+    ...(r.quality ? [`Quality: ${r.quality.blurLabel} (Laplacian ${Math.round(r.quality.lapVar)}) | ${r.quality.exposureLabel}`] : []),
+    '⚠️ Experimental research prototype only. Not clinically validated.',
   ].join('\n');
 
   navigator.clipboard.writeText(report)
-    .then(() => showToast('✅ Report copied to clipboard!'))
+    .then(() => showToast('✅ Telemetry report copied!'))
     .catch(() => showToast('⚠️ Could not copy report.'));
 });
+
+/* ── Research Evaluation Dashboard Loaders & Charts ─────────── */
+let exportedKerasModel = null;
+let loadedV3Report = null;
+let loadedV2Report = null;
+
+function renderDashboardFromReports() {
+  const v3 = loadedV3Report;
+  const v2 = loadedV2Report;
+  if (!v3 && !v2) return;
+
+  if (v3) {
+    const cleanV3 = v3.independent_holdout_robust_v3?.clean || {};
+    const cleanV2 = v3.independent_holdout_raw_v2?.clean || {};
+    const audit = v3.audit || {};
+    evalStatusEl.textContent = v3.clinical_validated ? 'Clinically Validated' : 'Evaluated (Unvalidated Prototype)';
+    evalMaeEl.textContent = typeof cleanV3.mae_g_dl === 'number' ? `${cleanV3.mae_g_dl.toFixed(4)} g/dL` : '—';
+    evalRmseEl.textContent = (typeof cleanV3.rmse_g_dl === 'number' && typeof cleanV3.r2 === 'number')
+      ? `${cleanV3.rmse_g_dl.toFixed(4)} / R² ${cleanV3.r2.toFixed(4)}` : '—';
+    evalBaseMaeEl.textContent = typeof cleanV2.mae_g_dl === 'number' ? `${cleanV2.mae_g_dl.toFixed(4)} g/dL` : '—';
+    evalSplitsEl.textContent = audit.dev_patients
+      ? `${audit.dev_patients} dev / ${audit.holdout_patients} holdout (${audit.patient_overlap_dev_vs_holdout} overlap)` : '—';
+
+    renderRobustnessChart(v3.independent_holdout_raw_v2, v3.independent_holdout_robust_v3);
+  }
+
+  if (v2) {
+    const mn = v2.mobilenet_v2_transfer || {};
+    evalR2El.textContent = (typeof mn.r2 === 'number' && typeof mn.mae_g_dl === 'number')
+      ? `R² ${mn.r2.toFixed(4)} / ${mn.mae_g_dl.toFixed(4)}` : '—';
+  }
+
+  renderModelComparisonTable(v3, v2);
+}
+
+function renderModelComparisonTable(v3, v2) {
+  if (!modelCompTbody) return;
+  const rows = [];
+
+  if (v3?.independent_holdout_robust_v3) {
+    const c = v3.independent_holdout_robust_v3.clean || {};
+    const w = v3.independent_holdout_robust_v3.warm_cast || {};
+    rows.push(['V3 Constancy + Aug (Primary)', c.mae_g_dl, w.mae_g_dl, c.r2]);
+  }
+  if (v3?.independent_holdout_raw_v2) {
+    const c = v3.independent_holdout_raw_v2.clean || {};
+    const w = v3.independent_holdout_raw_v2.warm_cast || {};
+    rows.push(['V2 Raw Ridge (Comparison)', c.mae_g_dl, w.mae_g_dl, c.r2]);
+  }
+  if (v2?.held_out_test) {
+    for (const [name, obj] of Object.entries(v2.held_out_test)) {
+      if (name === 'Ridge (Color)') continue;
+      const p = obj.patient_level || {};
+      rows.push([`V2 ${name}`, p.mae_g_dl, null, p.r2]);
+    }
+  }
+  if (v2?.mobilenet_v2_transfer) {
+    const m = v2.mobilenet_v2_transfer;
+    rows.push(['V2 MobileNet V2 Transfer', m.mae_g_dl, null, m.r2]);
+  }
+
+  modelCompTbody.innerHTML = rows.length
+    ? rows.map(([n, cm, wm, r2]) => `<tr>
+        <td>${n}</td>
+        <td>${typeof cm === 'number' ? cm.toFixed(4) : '—'}</td>
+        <td>${typeof wm === 'number' ? wm.toFixed(4) : '—'}</td>
+        <td>${typeof r2 === 'number' ? r2.toFixed(4) : '—'}</td>
+      </tr>`).join('')
+    : '<tr><td colspan="4">No evaluation reports loaded.</td></tr>';
+}
+
+function renderRobustnessChart(rawV2, robustV3) {
+  if (!robustnessChartCanvas || !rawV2 || !robustV3) return;
+  const ctx = robustnessChartCanvas.getContext('2d');
+  const W = robustnessChartCanvas.width;
+  const H = robustnessChartCanvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const conds = ['clean', 'dim_-25pct', 'bright_+25pct', 'warm_cast', 'cool_cast', 'blur_5x5'];
+  const labels = ['Clean', 'Dim -25%', 'Bright +25%', 'Warm', 'Cool', 'Blur 5x5'];
+  const v2Vals = conds.map(c => rawV2[c]?.mae_g_dl ?? 0);
+  const v3Vals = conds.map(c => robustV3[c]?.mae_g_dl ?? 0);
+  const maxVal = Math.max(2.4, ...v2Vals, ...v3Vals) * 1.1;
+
+  const padL = 42, padR = 16, padT = 28, padB = 36;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.fillStyle = '#64748b';
+  ctx.font = '11px JetBrains Mono, monospace';
+  for (let g = 0; g <= 4; g++) {
+    const val = (maxVal / 4) * g;
+    const y = padT + plotH - (val / maxVal) * plotH;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    ctx.fillText(val.toFixed(1), 6, y + 4);
+  }
+
+  const groupW = plotW / conds.length;
+  const barW = Math.min(24, groupW * 0.34);
+
+  conds.forEach((_, i) => {
+    const cx = padL + groupW * i + groupW / 2;
+    const h2 = (v2Vals[i] / maxVal) * plotH;
+    const h3 = (v3Vals[i] / maxVal) * plotH;
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(cx - barW - 2, padT + plotH - h2, barW, h2);
+
+    ctx.fillStyle = '#0f766e';
+    ctx.fillRect(cx + 2, padT + plotH - h3, barW, h3);
+
+    ctx.fillStyle = '#475569';
+    ctx.textAlign = 'center';
+    ctx.fillText(labels[i], cx, H - 12);
+  });
+
+  // Legend
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#94a3b8'; ctx.fillRect(padL, 8, 10, 10);
+  ctx.fillStyle = '#0f172a'; ctx.fillText('V2 Raw Ridge', padL + 14, 17);
+  ctx.fillStyle = '#0f766e'; ctx.fillRect(padL + 125, 8, 10, 10);
+  ctx.fillStyle = '#0f172a'; ctx.fillText('V3 Robust Ridge', padL + 139, 17);
+}
+
+async function autoLoadLocalResearchArtifacts() {
+  try {
+    const [r3, r2] = await Promise.allSettled([
+      fetch('./evaluation_report_v3.json').then(r => (r.ok ? r.json() : null)),
+      fetch('./evaluation_report_v2.json').then(r => (r.ok ? r.json() : null)),
+    ]);
+    if (r3.status === 'fulfilled' && r3.value) loadedV3Report = r3.value;
+    if (r2.status === 'fulfilled' && r2.value) loadedV2Report = r2.value;
+    renderDashboardFromReports();
+  } catch {}
+
+  try {
+    const [w3, w2] = await Promise.allSettled([
+      fetch('./models/v3_weights.json').then(r => (r.ok ? r.json() : null)),
+      fetch('./models/v2_weights.json').then(r => (r.ok ? r.json() : null)),
+    ]);
+    if (w3.status === 'fulfilled' && w3.value?.coef) v3Weights = w3.value;
+    if (w2.status === 'fulfilled' && w2.value?.coef) v2Weights = w2.value;
+  } catch {}
+}
+
+autoLoadLocalResearchArtifacts();
+
+if (loadV3WeightsBtn && v3WeightsInput) {
+  loadV3WeightsBtn.addEventListener('click', () => v3WeightsInput.click());
+  v3WeightsInput.addEventListener('change', async () => {
+    const f = v3WeightsInput.files[0]; v3WeightsInput.value = '';
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      if (!Array.isArray(parsed.coef) || parsed.coef.length !== 16) {
+        showToast('⚠️ Expected 16-d V3 Ridge weights.'); return;
+      }
+      v3Weights = parsed;
+      showToast('⚖️ Loaded V3 Robust Ridge weights (16-d).');
+    } catch { showToast('⚠️ Invalid v3_weights.json.'); }
+  });
+}
+
+if (loadV2WeightsBtn && v2WeightsInput) {
+  loadV2WeightsBtn.addEventListener('click', () => v2WeightsInput.click());
+  v2WeightsInput.addEventListener('change', async () => {
+    const f = v2WeightsInput.files[0]; v2WeightsInput.value = '';
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      if (!Array.isArray(parsed.coef) || parsed.coef.length !== 26) {
+        showToast('⚠️ Expected 26-d V2 Ridge weights.'); return;
+      }
+      v2Weights = parsed;
+      showToast('⚖️ Loaded V2 Raw Ridge weights (26-d).');
+    } catch { showToast('⚠️ Invalid v2_weights.json.'); }
+  });
+}
+
+if (loadEvalBtn && evalFileInput) {
+  loadEvalBtn.addEventListener('click', () => evalFileInput.click());
+  evalFileInput.addEventListener('change', async () => {
+    const file = evalFileInput.files[0];
+    evalFileInput.value = '';
+    if (!file) return;
+    try {
+      const rep = JSON.parse(await file.text());
+      if (rep.independent_holdout_robust_v3) loadedV3Report = rep;
+      else loadedV2Report = rep;
+      renderDashboardFromReports();
+      showToast('📊 Loaded evaluation report JSON.');
+    } catch (err) {
+      console.error('Failed to parse report JSON:', err);
+      showToast('⚠️ Invalid evaluation report JSON.');
+    }
+  });
+}
+
+if (loadTfjsBtn && tfjsFilesInput) {
+  loadTfjsBtn.addEventListener('click', () => tfjsFilesInput.click());
+  tfjsFilesInput.addEventListener('change', async () => {
+    const files = Array.from(tfjsFilesInput.files || []);
+    tfjsFilesInput.value = '';
+    if (files.length === 0) return;
+
+    const jsonFile = files.find(f => f.name.endsWith('.json'));
+    const binFiles = files.filter(f => f.name.endsWith('.bin'));
+    if (!jsonFile || binFiles.length === 0) {
+      showToast('⚠️ Select both model.json and its .bin weight file(s) together.');
+      return;
+    }
+
+    try {
+      const loaded = await tf.loadLayersModel(tf.io.browserFiles([jsonFile, ...binFiles]));
+      const inDim = loaded.inputs?.[0]?.shape?.[1];
+      if (inDim !== embeddingDim) {
+        loaded.dispose();
+        showToast(`⚠️ Model input dim (${inDim}) does not match MobileNet V2 (${embeddingDim}).`);
+        return;
+      }
+      if (exportedKerasModel) exportedKerasModel.dispose();
+      exportedKerasModel = loaded;
+      showToast(`📦 Loaded Colab TF.js model (${inDim}-d input) for research inspection.`);
+    } catch (err) {
+      console.error('Failed to load TF.js model files:', err);
+      showToast('⚠️ Failed to load TF.js model.json + .bin files.');
+    }
+  });
+}
 
 /* ── Helpers ────────────────────────────────────────────────── */
 function clamp(v, min, max) {
