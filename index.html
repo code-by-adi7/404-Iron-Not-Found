@@ -68,6 +68,7 @@
         </div>
         <span class="status-chip" id="nail-v3-status" title="Nail V3 Ridge weights status">Nail V3: Loading…</span>
         <span class="status-chip" id="eye-v1-status" title="Eye V1 Random Forest weights status">Eye V1: Loading…</span>
+        <span class="status-chip" id="unet-v1-status" title="U-Net V1 segmentation weights status">U-Net V1: Loading…</span>
         <button class="theme-toggle" id="theme-toggle-btn" type="button" aria-label="Toggle dark mode"
           title="Toggle dark/light theme">
           <i data-lucide="moon" id="theme-icon-moon" width="17" height="17"></i>
@@ -151,6 +152,10 @@
                     <button class="btn btn-ghost btn-xs" id="reset-roi-btn" type="button" title="Reset focus box">
                       <i data-lucide="rotate-ccw" width="14" height="14"></i> Reset
                     </button>
+                    <button class="btn btn-ghost btn-xs hidden" id="seg-mask-toggle-btn" type="button" aria-pressed="true"
+                      title="Toggle experimental U-Net conjunctiva mask overlay">
+                      <i data-lucide="layers" width="14" height="14"></i> Mask (Exp.)
+                    </button>
                     <button class="btn btn-ghost btn-xs" id="heatmap-toggle-btn" type="button" aria-pressed="false"
                       title="Toggle spatial color heatmap">
                       <i data-lucide="flame" width="14" height="14"></i> Heatmap
@@ -165,6 +170,7 @@
                 <div class="preview-stage" id="preview-stage">
                   <img id="preview-img" src="" alt="Uploaded preview" draggable="false" />
                   <canvas id="heatmap-canvas" class="heatmap-canvas hidden" aria-hidden="true"></canvas>
+                  <canvas id="seg-mask-canvas" class="heatmap-canvas hidden" aria-hidden="true"></canvas>
                   <div class="roi-overlay" id="roi-overlay">
                     <div class="skin-roi-box hidden" id="skin-roi-box" aria-label="Annotated Skin Reference ROI">
                       <span class="skin-roi-label">SKIN REF</span>
@@ -553,6 +559,32 @@
               <canvas id="eye-ablation-chart" aria-label="Eye V1 feature ablation chart"></canvas>
             </div>
           </div>
+        </div>
+
+        <!-- U-Net V1 Conjunctiva Segmentation Evaluation Subsection -->
+        <div class="page-header" style="margin-top: 1.5rem;">
+          <div>
+            <h2 class="page-title" style="font-size: 1.25rem;">U-Net V1 Conjunctiva Segmentation (Experimental)</h2>
+            <p class="page-sub" id="unet-sub-desc">Trained on Eyes Defy Anemia (Kaggle) · 487,297 params · 256×256 RGB letterbox · threshold 0.5</p>
+          </div>
+          <span class="status-chip" id="unet-eval-status">Checking U-Net parity…</span>
+        </div>
+
+        <div class="panel research-summary-card">
+          <div class="adv-metrics-strip" id="unet-metrics-strip" style="margin-bottom: 0.75rem;">
+            <div><span>Dataset Split:</span> <strong id="unet-split-val">—</strong></div>
+            <div><span>Mean Dice:</span> <strong id="unet-dice-val">—</strong></div>
+            <div><span>Mean IoU:</span> <strong id="unet-iou-val">—</strong></div>
+            <div><span>Best / Worst Dice:</span> <strong id="unet-minmax-val">—</strong></div>
+            <div><span>Epochs (Best):</span> <strong id="unet-epochs-val">—</strong></div>
+            <div><span>Empty Preds:</span> <strong id="unet-empty-val">—</strong></div>
+          </div>
+          <p>
+            <strong>Experimental Segmentation Scope:</strong> U-Net V1 generates translucent experimental conjunctiva
+            masks for visual localization only. Predicted masks are <strong>not</strong> verified anatomical annotations
+            and do <strong>not</strong> enable personal hemoglobin predictions or anemia classifications on uploaded eye
+            photos (<code>clinical_validated = false</code>).
+          </p>
         </div>
       </section>
 

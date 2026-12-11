@@ -29,6 +29,7 @@ const modelStatusBar = document.getElementById('model-status-bar');
 const modelStatusTxt = document.getElementById('model-status-text');
 const nailV3StatusEl = document.getElementById('nail-v3-status');
 const eyeV1StatusEl = document.getElementById('eye-v1-status');
+const unetV1StatusEl = document.getElementById('unet-v1-status');
 
 const uploadZone = document.getElementById('upload-zone');
 const browseBtn = document.getElementById('browse-btn');
@@ -39,11 +40,13 @@ const uploadPreview = document.getElementById('upload-preview');
 const previewStage = document.getElementById('preview-stage');
 const previewImg = document.getElementById('preview-img');
 const heatmapCanvas = document.getElementById('heatmap-canvas');
+const segMaskCanvas = document.getElementById('seg-mask-canvas');
 const roiBox = document.getElementById('roi-box');
 const skinRoiBox = document.getElementById('skin-roi-box');
 const roiReadout = document.getElementById('roi-readout');
 const resetRoiBtn = document.getElementById('reset-roi-btn');
 const heatmapToggleBtn = document.getElementById('heatmap-toggle-btn');
+const segMaskToggleBtn = document.getElementById('seg-mask-toggle-btn');
 const removeImgBtn = document.getElementById('remove-img-btn');
 const samplePillsEl = document.getElementById('sample-pills');
 
@@ -129,6 +132,13 @@ const eyeEvalStatusEl = document.getElementById('eye-eval-status');
 const eyeLightingCanvas = document.getElementById('eye-lighting-chart');
 const eyeCrossCountryCanvas = document.getElementById('eye-cross-country-chart');
 const eyeAblationCanvas = document.getElementById('eye-ablation-chart');
+const unetEvalStatusEl = document.getElementById('unet-eval-status');
+const unetSplitVal = document.getElementById('unet-split-val');
+const unetDiceVal = document.getElementById('unet-dice-val');
+const unetIouVal = document.getElementById('unet-iou-val');
+const unetMinmaxVal = document.getElementById('unet-minmax-val');
+const unetEpochsVal = document.getElementById('unet-epochs-val');
+const unetEmptyVal = document.getElementById('unet-empty-val');
 
 /* ── Application State ──────────────────────────────────────── */
 let hasImage = false;
@@ -153,10 +163,14 @@ let clipClassifier = null;
 let modelReady = false;
 let v3Weights = null;
 let eyeWeights = null;
+let unetModel = null;
+let segMaskEnabled = true;
+let lastSegMaskData = null;
 
 let loadedV3Report = null;
 let loadedV2Report = null;
 let loadedEyeReport = null;
+let loadedSegReport = null;
 let eyeAblationRows = [];
 let eyeLightingRows = [];
 let eyeCrossCountryRows = [];
@@ -463,6 +477,7 @@ function clearCurrentImage() {
   heatmapCanvas.classList.add('hidden');
   heatmapEnabled = false;
   heatmapToggleBtn.setAttribute('aria-pressed', 'false');
+  clearSegMaskOverlay();
   hasImage = false;
   imageValidated = false;
   activeApprovedSample = null;
@@ -695,8 +710,15 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
       autoSourceHint.textContent = detection.conjunctivaLocalized
         ? `Auto-detected: Eye Region (Experimental Lower-Lid ROI · ${detection.modelSource})`
         : `Auto-detected: Eye Region (Conjunctiva Localization Uncertain · ${detection.modelSource})`;
+      if (unetModel && !activeApprovedSample) {
+        await runUnetSegmentation(previewImg);
+      } else {
+        clearSegMaskOverlay();
+      }
     }
+    if (detection.type === 'nail') clearSegMaskOverlay();
   } else if (!detection.valid) {
+    clearSegMaskOverlay();
     autoSourceHint.textContent = 'Upload a valid nail or eye photo';
     showToast('Please upload a real nail or eye photo.');
   }
@@ -1436,7 +1458,7 @@ function renderResults(r) {
         : `Hemoglobin carries oxygen in red blood cells (~12.0–17.5 g/dL typical adult reference). Computational parity is verified, but clinical accuracy is limited (V3 clean MAE ${v3MaeStr} g/dL, R² ${v3R2Str}) and differs here by ${absErr.toFixed(2)} g/dL. Experimental research only — not for clinical diagnosis.`;
     }
     cc0ProvenanceNote.textContent = isEye
-      ? 'Source: Local private segmented palpebral conjunctiva reference (Zenodo 10.5281/zenodo.4926651) · Not redistributed · Not for clinical diagnosis.'
+      ? 'Source: Local private segmented palpebral conjunctiva reference (Eyes Defy Anemia, Kaggle) · Not redistributed · Not for clinical diagnosis.'
       : `Source: ${r.approvedSample.provenance?.doi || '10.6084/m9.figshare.25867432'} (${r.approvedSample.provenance?.license || 'CC0 1.0'}) · Not for clinical diagnosis.`;
     renderCc0ComparisonChart(est, refVal, isEye ? 'JS Output (Eye V1 RF)' : 'Estimated Hb (V3)', hasLab ? 'Lab Reference (CBC)' : 'Python Reference');
   } else if (r.source !== 'nail') {
@@ -1812,7 +1834,187 @@ function populateResearchMetrics() {
     ).join('');
   }
   renderResearchCharts();
+  if (loadedSegReport) {
+    const s = loadedSegReport;
+    if (unetSplitVal) unetSplitVal.textContent = `${s.training_images} train / ${s.validation_images} val / ${s.test_images} test`;
+    if (unetDiceVal) unetDiceVal.textContent = `${Number(s.mean_dice).toFixed(4)} (±${Number(s.dice_std).toFixed(4)})`;
+    if (unetIouVal) unetIouVal.textContent = Number(s.mean_iou).toFixed(4);
+    if (unetMinmaxVal) unetMinmaxVal.textContent = `${Number(s.best_dice).toFixed(4)} / ${Number(s.worst_dice).toFixed(4)}`;
+    if (unetEpochsVal) unetEpochsVal.textContent = `${s.epochs_completed} (best ${s.best_epoch})`;
+    if (unetEmptyVal) unetEmptyVal.textContent = String(s.empty_predictions);
+  }
 }
+
+function buildUnetModel(weightsJson) {
+  if (typeof tf === 'undefined' || !weightsJson || !Array.isArray(weightsJson.layers)) return null;
+  const inp = tf.input({ shape: [256, 256, 3], name: 'input_layer' });
+
+  const c1a = tf.layers.conv2d({ filters: 16, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d' }).apply(inp);
+  const c1b = tf.layers.conv2d({ filters: 16, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_1' }).apply(c1a);
+  const p1 = tf.layers.maxPooling2d({ poolSize: [2, 2], strides: [2, 2], padding: 'valid', name: 'max_pooling2d' }).apply(c1b);
+
+  const c2a = tf.layers.conv2d({ filters: 32, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_2' }).apply(p1);
+  const c2b = tf.layers.conv2d({ filters: 32, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_3' }).apply(c2a);
+  const p2 = tf.layers.maxPooling2d({ poolSize: [2, 2], strides: [2, 2], padding: 'valid', name: 'max_pooling2d_1' }).apply(c2b);
+
+  const c3a = tf.layers.conv2d({ filters: 64, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_4' }).apply(p2);
+  const c3b = tf.layers.conv2d({ filters: 64, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_5' }).apply(c3a);
+  const p3 = tf.layers.maxPooling2d({ poolSize: [2, 2], strides: [2, 2], padding: 'valid', name: 'max_pooling2d_2' }).apply(c3b);
+
+  const b1 = tf.layers.conv2d({ filters: 128, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_6' }).apply(p3);
+  const b2 = tf.layers.conv2d({ filters: 128, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_7' }).apply(b1);
+  const drop = tf.layers.dropout({ rate: 0.5, name: 'dropout' }).apply(b2);
+
+  const u3 = tf.layers.upSampling2d({ size: [2, 2], interpolation: 'nearest', name: 'up_sampling2d' }).apply(drop);
+  const cat3 = tf.layers.concatenate({ axis: -1, name: 'concatenate' }).apply([u3, c3b]);
+  const d3a = tf.layers.conv2d({ filters: 64, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_8' }).apply(cat3);
+  const d3b = tf.layers.conv2d({ filters: 64, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_9' }).apply(d3a);
+
+  const u2 = tf.layers.upSampling2d({ size: [2, 2], interpolation: 'nearest', name: 'up_sampling2d_1' }).apply(d3b);
+  const cat2 = tf.layers.concatenate({ axis: -1, name: 'concatenate_1' }).apply([u2, c2b]);
+  const d2a = tf.layers.conv2d({ filters: 32, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_10' }).apply(cat2);
+  const d2b = tf.layers.conv2d({ filters: 32, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_11' }).apply(d2a);
+
+  const u1 = tf.layers.upSampling2d({ size: [2, 2], interpolation: 'nearest', name: 'up_sampling2d_2' }).apply(d2b);
+  const cat1 = tf.layers.concatenate({ axis: -1, name: 'concatenate_2' }).apply([u1, c1b]);
+  const d1a = tf.layers.conv2d({ filters: 16, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_12' }).apply(cat1);
+  const d1b = tf.layers.conv2d({ filters: 16, kernelSize: 3, padding: 'same', activation: 'relu', name: 'conv2d_13' }).apply(d1a);
+
+  const out = tf.layers.conv2d({ filters: 1, kernelSize: 1, padding: 'valid', activation: 'sigmoid', name: 'conv2d_14' }).apply(d1b);
+  const model = tf.model({ inputs: inp, outputs: out });
+
+  for (const lJson of weightsJson.layers) {
+    if (!Array.isArray(lJson.weights) || lJson.weights.length === 0) continue;
+    const layer = model.getLayer(lJson.name);
+    const tensors = lJson.weights.map(t => tf.tensor(t.values, t.shape, 'float32'));
+    layer.setWeights(tensors);
+    tensors.forEach(t => t.dispose());
+  }
+  const paramCount = model.countParams();
+  if (paramCount !== 487297) {
+    console.warn(`Unexpected U-Net parameter count: ${paramCount} (expected 487297)`);
+  }
+  return model;
+}
+
+async function verifyUnetParity(model, parityJson) {
+  if (!model || !parityJson?.input || !parityJson?.expected_output) return null;
+  let outTensor = null;
+  try {
+    outTensor = tf.tidy(() => {
+      const x = tf.tensor(parityJson.input, parityJson.input_shape, 'float32');
+      return model.predict(x);
+    });
+    const preds = await outTensor.data();
+    const expected = parityJson.expected_output;
+    let maxDiff = 0, sumDiff = 0;
+    for (let i = 0; i < expected.length; i++) {
+      const d = Math.abs(preds[i] - expected[i]);
+      if (d > maxDiff) maxDiff = d;
+      sumDiff += d;
+    }
+    return { maxDiff, meanDiff: sumDiff / expected.length };
+  } finally {
+    if (outTensor) outTensor.dispose();
+  }
+}
+
+function clearSegMaskOverlay() {
+  lastSegMaskData = null;
+  segMaskCanvas?.classList.add('hidden');
+  segMaskToggleBtn?.classList.add('hidden');
+}
+
+function renderSegMaskOverlay() {
+  if (!segMaskCanvas || !lastSegMaskData || !segMaskEnabled) {
+    segMaskCanvas?.classList.add('hidden');
+    return;
+  }
+  const dispW = previewImg.clientWidth || previewImg.width;
+  const dispH = previewImg.clientHeight || previewImg.height;
+  if (!dispW || !dispH) return;
+
+  segMaskCanvas.width = dispW;
+  segMaskCanvas.height = dispH;
+  const ctx = segMaskCanvas.getContext('2d');
+  ctx.clearRect(0, 0, dispW, dispH);
+
+  // Reverse letterbox: crop [padX, padY, newW, newH] from 256x256 mask and scale to dispW x dispH
+  const { mask256, padX, padY, newW, newH } = lastSegMaskData;
+  const off = document.createElement('canvas');
+  off.width = 256;
+  off.height = 256;
+  const offCtx = off.getContext('2d');
+  const imgData = offCtx.createImageData(256, 256);
+  for (let i = 0; i < 65536; i++) {
+    if (mask256[i]) {
+      const p = i * 4;
+      imgData.data[p] = 20;
+      imgData.data[p + 1] = 184;
+      imgData.data[p + 2] = 166;
+      imgData.data[p + 3] = 115;
+    }
+  }
+  offCtx.putImageData(imgData, 0, 0);
+  ctx.drawImage(off, padX, padY, newW, newH, 0, 0, dispW, dispH);
+  segMaskCanvas.classList.remove('hidden');
+}
+
+async function runUnetSegmentation(imgEl) {
+  if (!unetModel || !imgEl) return null;
+  const natW = imgEl.naturalWidth || imgEl.width;
+  const natH = imgEl.naturalHeight || imgEl.height;
+  if (!natW || !natH) return null;
+
+  const scale = Math.min(256 / natW, 256 / natH);
+  const newW = Math.max(1, Math.round(natW * scale));
+  const newH = Math.max(1, Math.round(natH * scale));
+  const padX = Math.floor((256 - newW) / 2);
+  const padY = Math.floor((256 - newH) / 2);
+
+  const prep = document.createElement('canvas');
+  prep.width = 256;
+  prep.height = 256;
+  const pCtx = prep.getContext('2d');
+  pCtx.fillStyle = '#000000';
+  pCtx.fillRect(0, 0, 256, 256);
+  pCtx.drawImage(imgEl, padX, padY, newW, newH);
+
+  let outTensor = null;
+  try {
+    outTensor = tf.tidy(() => {
+      const x = tf.browser.fromPixels(prep).toFloat().div(255.0).expandDims(0);
+      return unetModel.predict(x);
+    });
+    const probs = await outTensor.data();
+    const mask256 = new Uint8Array(65536);
+    let fgPixels = 0;
+    for (let y = padY; y < padY + newH; y++) {
+      for (let x = padX; x < padX + newW; x++) {
+        const idx = y * 256 + x;
+        if (probs[idx] >= 0.5) {
+          mask256[idx] = 1;
+          fgPixels++;
+        }
+      }
+    }
+    lastSegMaskData = { mask256, padX, padY, newW, newH, natW, natH, fgPixels, coveragePct: (fgPixels / (newW * newH)) * 100 };
+    segMaskEnabled = true;
+    segMaskToggleBtn?.classList.remove('hidden');
+    segMaskToggleBtn?.setAttribute('aria-pressed', 'true');
+    renderSegMaskOverlay();
+    return lastSegMaskData;
+  } finally {
+    if (outTensor) outTensor.dispose();
+  }
+}
+
+segMaskToggleBtn?.addEventListener('click', () => {
+  if (!lastSegMaskData) return;
+  segMaskEnabled = !segMaskEnabled;
+  segMaskToggleBtn.setAttribute('aria-pressed', String(segMaskEnabled));
+  renderSegMaskOverlay();
+});
 
 function parseCsvRows(text) {
   const lines = (text || '').trim().split(/\r?\n/).filter(Boolean);
@@ -1837,7 +2039,7 @@ async function fetchFirstOk(urls, asText = false) {
 }
 
 async function autoLoadArtifacts() {
-  const [r3, r2, w3, weye, ref, eyeRef, ablCsv, lightCsv, ccCsv, smp, eyeImgRef] = await Promise.allSettled([
+  const [r3, r2, w3, weye, ref, eyeRef, ablCsv, lightCsv, ccCsv, smp, eyeImgRef, segRep, unetW, unetPar] = await Promise.allSettled([
     fetch('./evaluation_report_v3.json').then(r => (r.ok ? r.json() : null)),
     fetch('./evaluation_report_v2.json').then(r => (r.ok ? r.json() : null)),
     fetch('./models/v3_weights.json').then(r => (r.ok ? r.json() : null)),
@@ -1849,6 +2051,9 @@ async function autoLoadArtifacts() {
     fetchFirstOk(['./models/eye_export/eye_cross_country.csv', './models/eye_cross_country.csv'], true),
     fetch('./samples/approved_samples.json').then(r => (r.ok ? r.json() : null)),
     fetch('./models/eye_image_parity/eye_image_reference.json').then(r => (r.ok ? r.json() : null)),
+    fetchFirstOk(['./models/unet_export/segmentation_report.json', './models/unet/segmentation_report.json']),
+    fetchFirstOk(['./models/unet_export/unet_browser_weights.json', './models/unet/unet_browser_weights.json']),
+    fetchFirstOk(['./models/unet_export/unet_parity.json', './models/unet/unet_parity.json']),
   ]);
 
   if (r3.status === 'fulfilled' && r3.value) loadedV3Report = r3.value;
@@ -1858,9 +2063,28 @@ async function autoLoadArtifacts() {
   if (ablCsv.status === 'fulfilled' && ablCsv.value) eyeAblationRows = parseCsvRows(ablCsv.value);
   if (lightCsv.status === 'fulfilled' && lightCsv.value) eyeLightingRows = parseCsvRows(lightCsv.value);
   if (ccCsv.status === 'fulfilled' && ccCsv.value) eyeCrossCountryRows = parseCsvRows(ccCsv.value);
+  if (segRep.status === 'fulfilled' && segRep.value) loadedSegReport = segRep.value;
+
+  if (unetW.status === 'fulfilled' && unetW.value?.layers) {
+    try {
+      unetModel = buildUnetModel(unetW.value);
+    } catch (err) {
+      console.warn('U-Net V1 reconstruction failed:', err);
+    }
+  }
 
   if (nailV3StatusEl) nailV3StatusEl.textContent = v3Weights ? 'Nail V3: Ready' : 'Nail V3: Missing';
   if (eyeV1StatusEl) eyeV1StatusEl.textContent = eyeWeights ? 'Eye V1: Ready' : 'Eye V1: Missing';
+  if (unetV1StatusEl) unetV1StatusEl.textContent = unetModel ? 'U-Net V1: Ready' : 'U-Net V1: Missing';
+
+  if (unetModel && unetPar.status === 'fulfilled' && unetPar.value) {
+    const up = await verifyUnetParity(unetModel, unetPar.value);
+    if (unetEvalStatusEl && up) {
+      unetEvalStatusEl.textContent = `U-Net Parity max ${up.maxDiff.toExponential(2)} · mean ${up.meanDiff.toExponential(2)}`;
+    }
+  } else if (unetEvalStatusEl) {
+    unetEvalStatusEl.textContent = unetModel ? 'U-Net Loaded (No Parity Ref)' : 'U-Net Missing';
+  }
 
   if (smp.status === 'fulfilled' && Array.isArray(smp.value) && smp.value.length > 0) {
     approvedSamples = smp.value;
