@@ -88,10 +88,13 @@ const cc0V3Val = document.getElementById('cc0-v3-val');
 const cc0LabVal = document.getElementById('cc0-lab-val');
 const cc0DiffVal = document.getElementById('cc0-diff-val');
 const cc0ProvenanceNote = document.getElementById('cc0-provenance-note');
+const cc0HbBarCanvas = document.getElementById('cc0-hb-bar-chart');
+const qualityDetailsSection = document.getElementById('quality-details-section');
 
 const imagingNotes = document.getElementById('imaging-notes');
 const rescanBtn = document.getElementById('rescan-btn');
 const shareBtn = document.getElementById('share-btn');
+const printBtn = document.getElementById('print-btn');
 const toast = document.getElementById('toast');
 
 /* Research Page */
@@ -132,6 +135,7 @@ let v3Weights = null;
 let loadedV3Report = null;
 let loadedV2Report = null;
 let rgbChartInstance = null;
+let cc0BarChartInstance = null;
 let datasetChartInstance = null;
 let robustnessChartInstance = null;
 let modelCompChartInstance = null;
@@ -992,21 +996,26 @@ function renderResults(r) {
   resultRegionBadge.textContent = `Region: ${sourceNames[r.source]}`;
 
   if (r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null) {
-    resultHeadline.textContent = 'CC0 Research Sample Comparison';
-    resultSummaryText.textContent = 'This verified CC0 dataset sample includes annotated nail and skin reference ROIs, allowing a controlled comparison between the V3 experimental Ridge model and the dataset laboratory reference.';
+    const absErr = Math.abs(r.v3ResearchOut - r.approvedSample.lab_hb_g_dl);
+    resultHeadline.textContent = 'Experimental Hemoglobin Report';
+    resultSummaryText.textContent = `For this approved CC0 sample, the V3 model estimated ${r.v3ResearchOut.toFixed(2)} g/dL compared to the dataset's laboratory reference of ${r.approvedSample.lab_hb_g_dl.toFixed(1)} g/dL (absolute error ${absErr.toFixed(2)} g/dL).`;
     cc0ComparisonCard.classList.remove('hidden');
+    if (qualityDetailsSection) qualityDetailsSection.open = false;
     cc0V3Val.textContent = `${r.v3ResearchOut.toFixed(2)} g/dL`;
     cc0LabVal.textContent = `${r.approvedSample.lab_hb_g_dl.toFixed(1)} g/dL`;
-    cc0DiffVal.textContent = `${Math.abs(r.v3ResearchOut - r.approvedSample.lab_hb_g_dl).toFixed(2)} g/dL`;
-    cc0ProvenanceNote.textContent = `Source: ${r.approvedSample.provenance?.doi || '10.6084/m9.figshare.25867432'} (${r.approvedSample.provenance?.license || 'CC0 1.0'}) · Experimental comparison only.`;
+    cc0DiffVal.textContent = `${absErr.toFixed(2)} g/dL`;
+    cc0ProvenanceNote.textContent = `Source: ${r.approvedSample.provenance?.doi || '10.6084/m9.figshare.25867432'} (${r.approvedSample.provenance?.license || 'CC0 1.0'}) · Not for clinical diagnosis.`;
+    renderCc0ComparisonChart(r.v3ResearchOut, r.approvedSample.lab_hb_g_dl);
   } else if (r.source !== 'nail') {
     resultHeadline.textContent = 'Ocular Vision & Quality Report';
     resultSummaryText.textContent = 'Eye region detected for computer vision demonstration. The V3 Ridge model was trained exclusively on fingernails and is not applied to eye images.';
     cc0ComparisonCard.classList.add('hidden');
+    if (qualityDetailsSection) qualityDetailsSection.open = true;
   } else {
     resultHeadline.textContent = 'Non-Diagnostic Colour & Quality Report';
     resultSummaryText.textContent = 'Your photo passed region verification. Personal hemoglobin predictions and medical risk scores are disabled because this prototype has not completed clinical validation.';
     cc0ComparisonCard.classList.add('hidden');
+    if (qualityDetailsSection) qualityDetailsSection.open = true;
   }
 
   // Quality ring (defined 0-100 deterministic score)
@@ -1069,7 +1078,67 @@ function renderRgbDonutChart(feat) {
   });
 }
 
+function renderCc0ComparisonChart(v3Val, labVal) {
+  if (!cc0HbBarCanvas || !window.Chart) return;
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const textCol = isDark ? '#94a3b8' : '#475569';
+  const gridCol = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)';
+  if (cc0BarChartInstance) cc0BarChartInstance.destroy();
+  cc0BarChartInstance = new window.Chart(cc0HbBarCanvas, {
+    type: 'bar',
+    data: {
+      labels: ['Estimated Hb (V3)', 'Lab Reference (CBC)'],
+      datasets: [{
+        data: [+v3Val.toFixed(2), +labVal.toFixed(1)],
+        backgroundColor: ['#0d9488', '#2563eb'],
+        borderRadius: 6,
+        barThickness: 28,
+      }],
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        x: { min: 0, max: 18, ticks: { color: textCol }, grid: { color: gridCol } },
+        y: { ticks: { color: textCol }, grid: { display: false } },
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (ctx) => `${ctx.parsed.x} g/dL` } },
+      },
+    },
+  });
+}
+
 rescanBtn?.addEventListener('click', () => clearCurrentImage());
+
+printBtn?.addEventListener('click', () => {
+  if (!lastResult) return;
+  const r = lastResult;
+  const isCc0 = Boolean(r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null);
+  const text = [
+    isCc0 ? '=== Experimental Hemoglobin Report — Not for Clinical Diagnosis ===' : '=== 404: Iron Not Found — Non-Diagnostic Quality Report ===',
+    `Date: ${new Date().toLocaleString()}`,
+    `Region: ${r.source}`,
+    ...(isCc0 ? [
+      `Sample: ${r.approvedSample.label}`,
+      `Estimated Hemoglobin (V3): ${r.v3ResearchOut.toFixed(2)} g/dL`,
+      `Laboratory Reference:      ${r.approvedSample.lab_hb_g_dl.toFixed(1)} g/dL`,
+      `Absolute Prediction Error: ${Math.abs(r.v3ResearchOut - r.approvedSample.lab_hb_g_dl).toFixed(2)} g/dL`,
+    ] : []),
+    `Image Quality Score: ${r.quality.definedScore}/100 (${r.quality.blurLabel}, ${r.quality.exposureLabel}, ${r.quality.colorLabel})`,
+    'Disclaimer: Experimental research prototype only. Not for clinical diagnosis.',
+  ].join('\n');
+  const blob = new Blob([text], { type: 'text/plain' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = isCc0 ? 'experimental-hemoglobin-report.txt' : 'image-quality-report.txt';
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('Downloaded report (.txt).');
+});
 
 shareBtn?.addEventListener('click', () => {
   if (!lastResult) return;

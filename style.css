@@ -692,6 +692,13 @@ body {
   gap: 0.5rem;
 }
 
+.sample-strip-prominent {
+  margin-top: 0;
+  margin-bottom: 0.9rem;
+  border-color: rgba(13, 148, 136, 0.35);
+  background: var(--c-teal-soft);
+}
+
 .sample-strip-label {
   display: inline-flex;
   align-items: center;
@@ -937,6 +944,23 @@ body {
   justify-content: space-between;
   gap: 0.75rem;
   margin-bottom: 0.85rem;
+}
+
+.results-top-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.cc0-chart-wrap {
+  position: relative;
+  height: 150px;
+  margin: 0.65rem 0 0.45rem;
+}
+
+.quality-details-inner {
+  padding: 0.75rem 0.85rem 0.2rem;
+  border-top: 1px solid var(--c-border);
 }
 
 .region-pill {

@@ -89,7 +89,18 @@
             <div class="panel-head">
               <div>
                 <h1 class="panel-title">Image Analysis</h1>
-                <p class="panel-sub">Upload a fingernail or eye photo, or select a verified research sample.</p>
+                <p class="panel-sub">Select an approved CC0 research sample for hemoglobin report testing, or upload a photo for non-diagnostic quality analysis.</p>
+              </div>
+            </div>
+
+            <!-- Prominent One-Click Approved Research Samples -->
+            <div class="sample-strip sample-strip-prominent">
+              <span class="sample-strip-label">
+                <i data-lucide="flask-conical" width="15" height="15"></i>
+                Approved CC0 Research Samples (V3 Model Enabled):
+              </span>
+              <div class="sample-pills" id="sample-pills">
+                <span class="sample-loading-msg">Loading samples…</span>
               </div>
             </div>
 
@@ -161,17 +172,6 @@
             <!-- Hidden native inputs -->
             <input type="file" id="file-input" accept="image/*" class="sr-only" />
             <input type="file" id="camera-input" accept="image/*" capture="environment" class="sr-only" />
-
-            <!-- One-Click Approved Research Samples -->
-            <div class="sample-strip">
-              <span class="sample-strip-label">
-                <i data-lucide="flask-conical" width="14" height="14"></i>
-                Approved CC0 Research Samples:
-              </span>
-              <div class="sample-pills" id="sample-pills">
-                <span class="sample-loading-msg">Loading samples…</span>
-              </div>
-            </div>
 
             <!-- Region & Capture Context -->
             <div class="region-selector-wrap">
@@ -262,9 +262,14 @@
                   <span class="region-pill" id="result-region-badge">Region: —</span>
                   <h2 class="results-heading" id="result-headline">Analysis Complete</h2>
                 </div>
-                <button class="btn btn-outline btn-xs" id="share-btn" type="button">
-                  <i data-lucide="copy" width="14" height="14"></i> Copy Report
-                </button>
+                <div class="results-top-actions">
+                  <button class="btn btn-outline btn-xs" id="share-btn" type="button">
+                    <i data-lucide="copy" width="14" height="14"></i> Copy
+                  </button>
+                  <button class="btn btn-outline btn-xs" id="print-btn" type="button">
+                    <i data-lucide="printer" width="14" height="14"></i> Print / Save
+                  </button>
+                </div>
               </div>
 
               <!-- Plain-Language Summary -->
@@ -272,94 +277,106 @@
                 <p id="result-summary-text"></p>
               </div>
 
-              <!-- Quality Ring + RGB Donut Chart -->
-              <div class="visual-metrics-grid">
-                <div class="metric-card quality-ring-card">
-                  <span class="mini-card-label">Image Quality Score</span>
-                  <div class="quality-ring-wrap">
-                    <svg class="q-ring-svg" viewBox="0 0 110 110">
-                      <circle class="q-ring-track" cx="55" cy="55" r="46" />
-                      <circle class="q-ring-fill" id="quality-ring-fill" cx="55" cy="55" r="46"
-                        stroke-dasharray="289" stroke-dashoffset="289" />
-                    </svg>
-                    <div class="q-ring-center">
-                      <span class="q-ring-val" id="quality-score-val">--</span>
-                      <span class="q-ring-unit">/ 100</span>
-                    </div>
-                  </div>
-                  <p class="mini-card-note" id="quality-score-desc">Weighted sharpness, brightness &amp; colour neutrality</p>
-                </div>
-
-                <div class="metric-card rgb-chart-card">
-                  <span class="mini-card-label">Normalized RGB Composition</span>
-                  <div class="donut-canvas-wrap">
-                    <canvas id="rgb-donut-chart" aria-label="Normalized RGB composition chart"></canvas>
-                  </div>
-                  <p class="mini-card-note" id="rgb-summary-note">Actual ROI channel proportions</p>
-                </div>
-              </div>
-
-              <!-- Horizontal Measured Bars -->
-              <div class="metric-card bars-card">
-                <span class="mini-card-label">Measured Quality &amp; Visibility Metrics</span>
-                <div class="hbars-list">
-                  <div class="hbar-row">
-                    <div class="hbar-head">
-                      <span>Sharpness</span>
-                      <span class="hbar-val" id="bar-val-sharpness">—</span>
-                    </div>
-                    <div class="hbar-track"><div class="hbar-fill" id="bar-fill-sharpness"></div></div>
-                    <p class="hbar-hint">Edge clarity measured via 2D Laplacian variance.</p>
-                  </div>
-                  <div class="hbar-row">
-                    <div class="hbar-head">
-                      <span>Brightness</span>
-                      <span class="hbar-val" id="bar-val-brightness">—</span>
-                    </div>
-                    <div class="hbar-track"><div class="hbar-fill" id="bar-fill-brightness"></div></div>
-                    <p class="hbar-hint">Perceived luminance centered around balanced daylight exposure.</p>
-                  </div>
-                  <div class="hbar-row">
-                    <div class="hbar-head">
-                      <span>Colour Balance</span>
-                      <span class="hbar-val" id="bar-val-color">—</span>
-                    </div>
-                    <div class="hbar-track"><div class="hbar-fill" id="bar-fill-color"></div></div>
-                    <p class="hbar-hint">Channel neutrality; lower values indicate warm or cool tinting.</p>
-                  </div>
-                  <div class="hbar-row">
-                    <div class="hbar-head">
-                      <span>Region Visibility</span>
-                      <span class="hbar-val" id="bar-val-visibility">—</span>
-                    </div>
-                    <div class="hbar-track"><div class="hbar-fill" id="bar-fill-visibility"></div></div>
-                    <p class="hbar-hint">Portion of the image framed inside the active focus box.</p>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Approved CC0 Fingernail Research Comparison (ONLY shown for approved CC0 samples) -->
+              <!-- Approved CC0 Fingernail Hemoglobin Research Report (ONLY for approved CC0 samples) -->
               <div class="metric-card comparison-card hidden" id="cc0-comparison-card">
                 <div class="comp-card-head">
-                  <span class="mini-card-label">Experimental V3 Model vs. Laboratory Reference</span>
+                  <span class="mini-card-label">Experimental Hemoglobin Report — Not for Clinical Diagnosis</span>
                   <span class="cc0-tag">CC0 Dataset Sample</span>
                 </div>
                 <div class="comp-bars-grid">
                   <div class="comp-stat">
-                    <span class="comp-stat-lbl">V3 Experimental Output</span>
+                    <span class="comp-stat-lbl">Estimated Hb (V3)</span>
                     <span class="comp-stat-val" id="cc0-v3-val">—</span>
                   </div>
                   <div class="comp-stat">
-                    <span class="comp-stat-lbl">Lab Reference (CBC)</span>
+                    <span class="comp-stat-lbl">Lab Reference</span>
                     <span class="comp-stat-val" id="cc0-lab-val">—</span>
                   </div>
                   <div class="comp-stat">
-                    <span class="comp-stat-lbl">Absolute Difference</span>
+                    <span class="comp-stat-lbl">Absolute Error</span>
                     <span class="comp-stat-val" id="cc0-diff-val">—</span>
                   </div>
                 </div>
+                <div class="cc0-chart-wrap">
+                  <canvas id="cc0-hb-bar-chart" aria-label="Estimated vs laboratory hemoglobin comparison"></canvas>
+                </div>
                 <p class="mini-card-note" id="cc0-provenance-note"></p>
               </div>
+
+              <!-- Image Quality & Colour Section (collapsed for approved samples, open for arbitrary uploads) -->
+              <details class="tech-details" id="quality-details-section" open>
+                <summary>
+                  <span>Image Quality &amp; Colour Analysis</span>
+                  <i data-lucide="chevron-down" width="16" height="16"></i>
+                </summary>
+                <div class="quality-details-inner">
+                  <!-- Quality Ring + RGB Donut Chart -->
+                  <div class="visual-metrics-grid">
+                    <div class="metric-card quality-ring-card">
+                      <span class="mini-card-label">Image Quality Score</span>
+                      <div class="quality-ring-wrap">
+                        <svg class="q-ring-svg" viewBox="0 0 110 110">
+                          <circle class="q-ring-track" cx="55" cy="55" r="46" />
+                          <circle class="q-ring-fill" id="quality-ring-fill" cx="55" cy="55" r="46"
+                            stroke-dasharray="289" stroke-dashoffset="289" />
+                        </svg>
+                        <div class="q-ring-center">
+                          <span class="q-ring-val" id="quality-score-val">--</span>
+                          <span class="q-ring-unit">/ 100</span>
+                        </div>
+                      </div>
+                      <p class="mini-card-note" id="quality-score-desc">Weighted sharpness, brightness &amp; colour neutrality</p>
+                    </div>
+
+                    <div class="metric-card rgb-chart-card">
+                      <span class="mini-card-label">Normalized RGB Composition</span>
+                      <div class="donut-canvas-wrap">
+                        <canvas id="rgb-donut-chart" aria-label="Normalized RGB composition chart"></canvas>
+                      </div>
+                      <p class="mini-card-note" id="rgb-summary-note">Actual ROI channel proportions</p>
+                    </div>
+                  </div>
+
+                  <!-- Horizontal Measured Bars -->
+                  <div class="metric-card bars-card">
+                    <span class="mini-card-label">Measured Quality &amp; Visibility Metrics</span>
+                    <div class="hbars-list">
+                      <div class="hbar-row">
+                        <div class="hbar-head">
+                          <span>Sharpness</span>
+                          <span class="hbar-val" id="bar-val-sharpness">—</span>
+                        </div>
+                        <div class="hbar-track"><div class="hbar-fill" id="bar-fill-sharpness"></div></div>
+                        <p class="hbar-hint">Edge clarity measured via 2D Laplacian variance.</p>
+                      </div>
+                      <div class="hbar-row">
+                        <div class="hbar-head">
+                          <span>Brightness</span>
+                          <span class="hbar-val" id="bar-val-brightness">—</span>
+                        </div>
+                        <div class="hbar-track"><div class="hbar-fill" id="bar-fill-brightness"></div></div>
+                        <p class="hbar-hint">Perceived luminance centered around balanced daylight exposure.</p>
+                      </div>
+                      <div class="hbar-row">
+                        <div class="hbar-head">
+                          <span>Colour Balance</span>
+                          <span class="hbar-val" id="bar-val-color">—</span>
+                        </div>
+                        <div class="hbar-track"><div class="hbar-fill" id="bar-fill-color"></div></div>
+                        <p class="hbar-hint">Channel neutrality; lower values indicate warm or cool tinting.</p>
+                      </div>
+                      <div class="hbar-row">
+                        <div class="hbar-head">
+                          <span>Region Visibility</span>
+                          <span class="hbar-val" id="bar-val-visibility">—</span>
+                        </div>
+                        <div class="hbar-track"><div class="hbar-fill" id="bar-fill-visibility"></div></div>
+                        <p class="hbar-hint">Portion of the image framed inside the active focus box.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </details>
 
               <!-- Expandable Technical Details -->
               <details class="tech-details">
