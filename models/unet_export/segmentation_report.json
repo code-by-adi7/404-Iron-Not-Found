@@ -1,0 +1,24 @@
+{
+  "model": "U-Net V1",
+  "task": "Palpebral conjunctiva segmentation",
+  "parameters": 487297,
+  "input_shape": [
+    256,
+    256,
+    3
+  ],
+  "training_images": 83,
+  "validation_images": 21,
+  "test_images": 28,
+  "epochs_completed": 42,
+  "best_epoch": 32,
+  "threshold": 0.5,
+  "mean_dice": 0.8013414740562439,
+  "mean_iou": 0.6752533316612244,
+  "best_dice": 0.9302874207496643,
+  "worst_dice": 0.5758446455001831,
+  "dice_std": 0.07806135714054108,
+  "empty_predictions": 0,
+  "research_only": true,
+  "clinical_validated": false
+}
