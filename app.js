@@ -1245,11 +1245,15 @@ function rgbToLabOpenCV(r, g, b) {
   const L = Y > 0.008856 ? 116 * Math.cbrt(Y) - 16 : 903.3 * Y;
   const a = 500 * (fx - fy);
   const bVal = 200 * (fy - fz);
-  return [L * 2.55, a + 128, bVal + 128];
+  return [
+    Math.round(clamp(L * 2.55, 0, 255)),
+    Math.round(clamp(a + 128, 0, 255)),
+    Math.round(clamp(bVal + 128, 0, 255)),
+  ];
 }
 
 function rgbToHsvOpenCV(r, g, b) {
-  // Exact OpenCV COLOR_RGB2HSV scaling (H in [0..180], S,V in [0..255])
+  // Exact OpenCV COLOR_RGB2HSV uint8 scaling (H in [0..180], S,V in [0..255])
   const rf = r / 255, gf = g / 255, bf = b / 255;
   const maxC = Math.max(rf, gf, bf), minC = Math.min(rf, gf, bf);
   const diff = maxC - minC;
@@ -1262,7 +1266,11 @@ function rgbToHsvOpenCV(r, g, b) {
   if (H < 0) H += 360;
   const S = maxC > 0 ? (diff / maxC) * 255 : 0;
   const V = maxC * 255;
-  return [H / 2, S, V];
+  return [
+    Math.round(clamp(H / 2, 0, 180)),
+    Math.round(clamp(S, 0, 255)),
+    Math.round(clamp(V, 0, 255)),
+  ];
 }
 
 function vonKriesColourConstancyBytes(nailData, skinData = null) {
@@ -1805,11 +1813,11 @@ function buildImagingNotes(r) {
     notes.push(`🔬 <strong>ROI Colorimetry</strong>: Red chrom <b>${f.rChromaticity.toFixed(3)}</b> · R/G <b>${f.rgRatio.toFixed(2)}</b> · Erythema <b>${f.erythemaIndex.toFixed(2)}</b> · Lum <b>${f.luminance.toFixed(0)}</b>`);
   }
   if (r.v3ResearchOut !== null || r.v2ResearchOut !== null) {
-    const v3Txt = r.v3ResearchOut !== null ? `V3 Robust Ridge: <b>${r.v3ResearchOut.toFixed(2)}</b>` : 'V3: weights not loaded';
-    const v2Txt = r.v2ResearchOut !== null ? `V2 Raw Ridge: <b>${r.v2ResearchOut.toFixed(2)}</b>` : 'V2: weights not loaded';
+    const v3Txt = r.v3ResearchOut !== null ? `V3 Robust Ridge (Default): <b>${r.v3ResearchOut.toFixed(2)}</b>` : 'V3: weights not loaded';
+    const v2Txt = r.v2ResearchOut !== null ? `V2 Raw Ridge: <b>${r.v2ResearchOut.toFixed(2)}</b>` : 'V2 Inference: disabled (historical metrics only)';
     notes.push(`🧪 <strong>Research Model Telemetry (Non-Diagnostic)</strong>: ${v3Txt} · ${v2Txt}`);
   } else {
-    notes.push('⚖️ <strong>Model Weights</strong>: Download <code>v3_weights.json</code> &amp; <code>v2_weights.json</code> from Colab and load them in the Research Dashboard below to inspect raw regression outputs.');
+    notes.push('⚖️ <strong>Model Weights</strong>: Load <code>v3_weights.json</code> in the Research Dashboard below to inspect raw regression telemetry.');
   }
   if (r.quality) {
     notes.push(`📷 <strong>Image Quality</strong>: ${r.quality.blurLabel} (Laplacian ${Math.round(r.quality.lapVar)}) · ${r.quality.exposureLabel} · ${r.quality.colorLabel}`);
@@ -1991,12 +1999,41 @@ async function autoLoadLocalResearchArtifacts() {
   } catch {}
 
   try {
-    const [w3, w2] = await Promise.allSettled([
+    const [w3, w2, ref] = await Promise.allSettled([
       fetch('./models/v3_weights.json').then(r => (r.ok ? r.json() : null)),
       fetch('./models/v2_weights.json').then(r => (r.ok ? r.json() : null)),
+      fetch('./models/reference_parity_check.json').then(r => (r.ok ? r.json() : null)),
     ]);
-    if (w3.status === 'fulfilled' && w3.value?.coef) v3Weights = w3.value;
-    if (w2.status === 'fulfilled' && w2.value?.coef) v2Weights = w2.value;
+
+    if (w3.status === 'fulfilled' && w3.value?.coef) {
+      v3Weights = w3.value;
+      if (loadV3WeightsBtn) loadV3WeightsBtn.textContent = '✅ V3 Weights Active';
+    }
+
+    if (w2.status === 'fulfilled' && w2.value?.coef) {
+      v2Weights = w2.value;
+      if (loadV2WeightsBtn) loadV2WeightsBtn.textContent = '✅ V2 Weights Active';
+    } else {
+      v2Weights = null;
+      if (loadV2WeightsBtn) {
+        loadV2WeightsBtn.textContent = '⚠️ V2 Weights Missing (Metrics Only)';
+        loadV2WeightsBtn.title = 'V2 inference disabled; historical V2 evaluation metrics remain displayed below.';
+      }
+    }
+
+    if (v3Weights && ref.status === 'fulfilled' && Array.isArray(ref.value?.features)) {
+      let maxDiff = 0;
+      ref.value.features.forEach((feat, i) => {
+        const jsOut = predictRidgeFromWeights(feat, v3Weights);
+        const pyOut = ref.value.python_outputs[i];
+        if (jsOut !== null && typeof pyOut === 'number') {
+          maxDiff = Math.max(maxDiff, Math.abs(jsOut - pyOut));
+        }
+      });
+      if (evalStatusEl) {
+        evalStatusEl.textContent = `V3 Default · Parity ${maxDiff.toExponential(2)} (Unvalidated)`;
+      }
+    }
   } catch {}
 }
 
