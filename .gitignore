@@ -32,3 +32,4 @@ venv/
 tfjs_model/
 evaluation_report.json
 models/eye_image_parity/
+models/unet_image_parity/

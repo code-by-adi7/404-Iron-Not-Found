@@ -794,18 +794,30 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
       autoSourceHint.textContent = `Auto-selected: Nail Bed (${detection.modelSource})`;
     } else if (detection.type === 'eye') {
       setSelectedSource('conjunctiva');
-      if (detection.conjunctivaLocalized) {
-        roiBox?.classList.remove('hidden');
-        autoSourceHint.textContent = `Auto-detected: Eye Region (Experimental Lower-Lid ROI · ${detection.modelSource})`;
-      } else {
-        // Hide misleading rectangular ROI over eyelashes when localization is uncertain
-        roiBox?.classList.add('hidden');
-        autoSourceHint.textContent = `Auto-detected: Eye Region (Conjunctiva Localization Uncertain · ${detection.modelSource})`;
-      }
+      // Never show heuristic rectangular ROI over eyelashes on unsegmented eye uploads
+      roiBox?.classList.add('hidden');
       if (unetModel && !activeApprovedSample) {
-        await runUnetSegmentation(previewImg);
+        const segRes = await runUnetSegmentation(previewImg);
+        if (segRes?.reliable) {
+          detectTitle.textContent = 'Eye Detected (Experimental U-Net Mask)';
+          detectDesc.textContent = `Translucent experimental conjunctiva mask shown (coverage ${segRes.coveragePct.toFixed(1)}%, max prob ${segRes.maxProb.toFixed(2)}). Not an anatomical annotation.`;
+          autoSourceHint.textContent = `Auto-detected: Eye Region (Experimental U-Net Mask · ${detection.modelSource})`;
+        } else {
+          // Do not display scattered/unreliable mask patches by default
+          segMaskEnabled = false;
+          segMaskToggleBtn?.setAttribute('aria-pressed', 'false');
+          renderSegMaskOverlay();
+          detectTitle.textContent = 'Eye Detected — Segmentation Uncertain';
+          detectDesc.textContent = segRes
+            ? `Conjunctiva localization uncertain (coverage ${segRes.coveragePct.toFixed(1)}%, max prob ${segRes.maxProb.toFixed(2)}); misleading ROI hidden.`
+            : 'Conjunctiva segmentation uncertain; manual segmentation required.';
+          autoSourceHint.textContent = `Auto-detected: Eye Region (Segmentation Uncertain · ${detection.modelSource})`;
+        }
       } else {
         clearSegMaskOverlay();
+        detectTitle.textContent = 'Eye Detected — Manual Segmentation Required';
+        detectDesc.textContent = 'U-Net segmentation unavailable for this photo; misleading ROI hidden.';
+        autoSourceHint.textContent = `Auto-detected: Eye Region (Manual Segmentation Required · ${detection.modelSource})`;
       }
     }
     if (detection.type === 'nail') clearSegMaskOverlay();
@@ -2222,12 +2234,41 @@ function renderSegMaskOverlay() {
   segMaskCanvas.classList.remove('hidden');
 }
 
-async function runUnetSegmentation(imgEl) {
-  if (!unetModel || !imgEl) return null;
+function resizeAreaRgba(srcData, sw, sh, dw, dh) {
+  const out = new Uint8ClampedArray(dw * dh * 4);
+  const scaleX = sw / dw, scaleY = sh / dh;
+  for (let dy = 0; dy < dh; dy++) {
+    const sy0 = dy * scaleY, sy1 = (dy + 1) * scaleY;
+    const iy0 = Math.floor(sy0), iy1 = Math.min(sh - 1, Math.floor(sy1));
+    for (let dx = 0; dx < dw; dx++) {
+      const sx0 = dx * scaleX, sx1 = (dx + 1) * scaleX;
+      const ix0 = Math.floor(sx0), ix1 = Math.min(sw - 1, Math.floor(sx1));
+      let r = 0, g = 0, b = 0, area = 0;
+      for (let sy = iy0; sy <= iy1; sy++) {
+        const wy = Math.min(sy + 1, sy1) - Math.max(sy, sy0);
+        if (wy <= 0) continue;
+        for (let sx = ix0; sx <= ix1; sx++) {
+          const wx = Math.min(sx + 1, sx1) - Math.max(sx, sx0);
+          if (wx <= 0) continue;
+          const w = wx * wy;
+          const p = (sy * sw + sx) * 4;
+          r += srcData[p] * w; g += srcData[p + 1] * w; b += srcData[p + 2] * w;
+          area += w;
+        }
+      }
+      const dp = (dy * dw + dx) * 4;
+      out[dp] = Math.round(r / area);
+      out[dp + 1] = Math.round(g / area);
+      out[dp + 2] = Math.round(b / area);
+      out[dp + 3] = 255;
+    }
+  }
+  return out;
+}
+
+async function buildUnetLetterboxCanvas(imgEl) {
   const natW = imgEl.naturalWidth || imgEl.width;
   const natH = imgEl.naturalHeight || imgEl.height;
-  if (!natW || !natH) return null;
-
   const scale = Math.min(256 / natW, 256 / natH);
   const newW = Math.max(1, Math.round(natW * scale));
   const newH = Math.max(1, Math.round(natH * scale));
@@ -2237,10 +2278,28 @@ async function runUnetSegmentation(imgEl) {
   const prep = document.createElement('canvas');
   prep.width = 256;
   prep.height = 256;
-  const pCtx = prep.getContext('2d');
+  const pCtx = prep.getContext('2d', { willReadFrequently: true });
   pCtx.fillStyle = '#000000';
   pCtx.fillRect(0, 0, 256, 256);
-  pCtx.drawImage(imgEl, padX, padY, newW, newH);
+
+  if (natW > newW && natH > newH) {
+    const rawCanvas = await getRawUnconvertedCanvas(imgEl);
+    const srcData = rawCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, rawCanvas.width, rawCanvas.height).data;
+    const resized = resizeAreaRgba(srcData, rawCanvas.width, rawCanvas.height, newW, newH);
+    pCtx.putImageData(new ImageData(resized, newW, newH), padX, padY);
+  } else {
+    pCtx.drawImage(imgEl, padX, padY, newW, newH);
+  }
+  return { prep, padX, padY, newW, newH, natW, natH };
+}
+
+async function runUnetSegmentation(imgEl) {
+  if (!unetModel || !imgEl) return null;
+  const natW = imgEl.naturalWidth || imgEl.width;
+  const natH = imgEl.naturalHeight || imgEl.height;
+  if (!natW || !natH) return null;
+
+  const { prep, padX, padY, newW, newH } = await buildUnetLetterboxCanvas(imgEl);
 
   let outTensor = null;
   try {
@@ -2285,6 +2344,54 @@ segMaskToggleBtn?.addEventListener('click', () => {
   segMaskToggleBtn.setAttribute('aria-pressed', String(segMaskEnabled));
   renderSegMaskOverlay();
 });
+
+window.runUnetImageParityTests = async function () {
+  if (!unetModel) throw new Error('U-Net model not loaded.');
+  const base = './models/unet_image_parity/';
+  const man = await fetch(base + 'manifest.json').then(r => r.json());
+  const loadImg = (url) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; });
+  const maskMetrics = (a, b) => {
+    let tp = 0, fp = 0, fn = 0, diff = 0;
+    for (let i = 0; i < 65536; i++) {
+      if (a[i] !== b[i]) diff++;
+      if (a[i] && b[i]) tp++; else if (a[i] && !b[i]) fp++; else if (!a[i] && b[i]) fn++;
+    }
+    return { dice: (2 * tp) / Math.max(1, 2 * tp + fp + fn), iou: tp / Math.max(1, tp + fp + fn), pixelDisagreement: diff };
+  };
+  const results = [];
+  for (const item of man) {
+    const [inpIm, predIm, origIm] = await Promise.all([loadImg(base + item.input), loadImg(base + item.predicted_mask), loadImg(base + item.original)]);
+    const predC = await getRawUnconvertedCanvas(predIm);
+    const predD = predC.getContext('2d').getImageData(0, 0, 256, 256).data;
+    const refMask = new Uint8Array(65536);
+    for (let i = 0; i < 65536; i++) refMask[i] = predD[i * 4] >= 128 ? 1 : 0;
+
+    // Test A: Identical-input inference
+    const inpC = await getRawUnconvertedCanvas(inpIm);
+    const inpData = inpC.getContext('2d').getImageData(0, 0, 256, 256).data;
+    const outA = tf.tidy(() => unetModel.predict(tf.browser.fromPixels(inpC).toFloat().div(255.0).expandDims(0)));
+    const probsA = await outA.data(); outA.dispose();
+    const maskA = new Uint8Array(65536);
+    for (let i = 0; i < 65536; i++) maskA[i] = probsA[i] >= 0.5 ? 1 : 0;
+    const testA = maskMetrics(maskA, refMask);
+
+    // Test B: Full preprocessing from original
+    const { prep } = await buildUnetLetterboxCanvas(origIm);
+    const prepData = prep.getContext('2d').getImageData(0, 0, 256, 256).data;
+    let sumRgb = 0, maxRgb = 0;
+    for (let i = 0; i < 65536; i++) {
+      for (let c = 0; c < 3; c++) { const d = Math.abs(prepData[i * 4 + c] - inpData[i * 4 + c]); sumRgb += d; if (d > maxRgb) maxRgb = d; }
+    }
+    const outB = tf.tidy(() => unetModel.predict(tf.browser.fromPixels(prep).toFloat().div(255.0).expandDims(0)));
+    const probsB = await outB.data(); outB.dispose();
+    const maskB = new Uint8Array(65536);
+    for (let i = 0; i < 65536; i++) maskB[i] = probsB[i] >= 0.5 ? 1 : 0;
+    const testB = maskMetrics(maskB, refMask);
+    results.push({ sample: item.sample, testA, testB_prepMeanDiff: +(sumRgb / (65536 * 3)).toFixed(4), testB_prepMaxDiff: maxRgb, testB });
+  }
+  console.table(results.map(r => ({ sample: r.sample, A_dice: r.testA.dice.toFixed(6), A_iou: r.testA.iou.toFixed(6), A_diffPx: r.testA.pixelDisagreement, B_prepMean: r.testB_prepMeanDiff, B_prepMax: r.testB_prepMaxDiff, B_dice: r.testB.dice.toFixed(6), B_iou: r.testB.iou.toFixed(6), B_diffPx: r.testB.pixelDisagreement })));
+  return results;
+};
 
 function parseCsvRows(text) {
   const lines = (text || '').trim().split(/\r?\n/).filter(Boolean);
