@@ -87,14 +87,19 @@ const cc0ComparisonCard = document.getElementById('cc0-comparison-card');
 const cc0V3Val = document.getElementById('cc0-v3-val');
 const cc0LabVal = document.getElementById('cc0-lab-val');
 const cc0DiffVal = document.getElementById('cc0-diff-val');
+const cc0MedicalNote = document.getElementById('cc0-medical-note');
 const cc0ProvenanceNote = document.getElementById('cc0-provenance-note');
 const cc0HbBarCanvas = document.getElementById('cc0-hb-bar-chart');
+const hbUnavailableCard = document.getElementById('hb-unavailable-card');
+const hbUnavailableTitle = document.getElementById('hb-unavailable-title');
+const hbUnavailableBody = document.getElementById('hb-unavailable-body');
 const qualityDetailsSection = document.getElementById('quality-details-section');
 
 const imagingNotes = document.getElementById('imaging-notes');
 const rescanBtn = document.getElementById('rescan-btn');
 const shareBtn = document.getElementById('share-btn');
 const printBtn = document.getElementById('print-btn');
+const downloadBtn = document.getElementById('download-btn');
 const toast = document.getElementById('toast');
 
 /* Research Page */
@@ -440,7 +445,7 @@ roiBox?.addEventListener('pointermove', (e) => {
 
 function endRoiDrag(e) {
   if (!roiDragState) return;
-  try { roiBox.releasePointerCapture(e.pointerId); } catch {}
+  try { roiBox.releasePointerCapture(e.pointerId); } catch { }
   roiDragState = null;
   clearTimeout(roiDebounceId);
   roiDebounceId = setTimeout(() => evaluateRoiQualityOnly(), 120);
@@ -533,15 +538,15 @@ function updateAnalyzeBtn() {
    4. Multi-Model Image Validation & Quality Scoring
    ═══════════════════════════════════════════════════════════════ */
 const CLIP_LABELS = [
-  'a real photograph of a human fingernail or finger',
-  'a real photograph of a human eye, sclera, or inner eyelid',
+  'a close-up photo of a human fingernail or finger',
+  'a close-up photo of a human eye, iris, sclera, or lower eyelid',
   'a cartoon, anime, or digital illustration',
   'a whiteboard, paper, or text document',
   'a photo of an everyday object, animal, food, or scenery',
 ];
 
 const NAIL_ALLOWLIST = ['nail', 'fingernail', 'hand', 'finger', 'thumb', 'palm', 'band aid', 'manicure', 'ring', 'thimble', 'knuckle', 'wrist', 'lotion'];
-const EYE_ALLOWLIST = ['sunglass', 'glasses', 'eyeglass', 'goggle', 'loupe', 'face powder', 'lipstick'];
+const EYE_ALLOWLIST = ['eye', 'eyelid', 'eyelash', 'iris', 'sclera', 'pupil', 'sunglass', 'glasses', 'eyeglass', 'goggle', 'loupe', 'face powder', 'lipstick', 'sea urchin', 'jellyfish'];
 const CARTOON_TERMS = ['comic book', 'book jacket', 'web site', 'jigsaw puzzle', 'toy', 'doll', 'teddy', 'wig', 'mask', 'ski mask', 'kimono', 'poster', 'menu', 'balloon', 'envelope', 'carton'];
 
 async function evaluateRoiQualityOnly() {
@@ -568,12 +573,16 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
 
   updateSourceLock(detection);
   if (detection.valid && autoSelectSource) {
+    if (detection.suggestedRoi && !activeApprovedSample) {
+      roi = detection.suggestedRoi;
+      applyRoiBoxStyles();
+    }
     if (detection.type === 'nail') {
       setSelectedSource('nail');
-      autoSourceHint.textContent = `Detected: Nail Bed (${detection.modelSource})`;
+      autoSourceHint.textContent = `Auto-selected: Nail Bed (${detection.modelSource})`;
     } else if (detection.type === 'eye') {
       if (getSelectedSource() !== 'conjunctiva') setSelectedSource('sclera');
-      autoSourceHint.textContent = `Detected: Eye (${detection.modelSource})`;
+      autoSourceHint.textContent = `Auto-selected: Eye (${detection.modelSource})`;
     }
   } else if (!detection.valid) {
     autoSourceHint.textContent = 'Upload a valid nail or eye photo';
@@ -612,48 +621,89 @@ async function detectCartoonOrIllustration(imgEl, mnPreds) {
   }
 }
 
-async function detectNailOrEyeWithModels(imgEl) {
-  if (clipClassifier && imgEl.src) {
-    try {
-      const clipOut = await clipClassifier(imgEl.src, CLIP_LABELS);
-      if (Array.isArray(clipOut) && clipOut.length > 0) {
-        const top = clipOut[0];
-        if (top.label === CLIP_LABELS[2] && top.score >= 0.30) {
-          return { valid: false, type: 'invalid', title: 'Cartoon or Illustration Detected', desc: 'Please upload a real camera photo.' };
-        }
-        if ((top.label === CLIP_LABELS[3] || top.label === CLIP_LABELS[4]) && top.score >= 0.30) {
-          return { valid: false, type: 'invalid', title: 'Not a Nail or Eye Photo', desc: 'Please upload a fingernail bed or eye photo.' };
-        }
-        if (top.label === CLIP_LABELS[0] && top.score >= 0.32) {
-          return { valid: true, type: 'nail', modelSource: 'CLIP ViT', title: 'Nail / Hand Detected', desc: 'Fingernail region verified.' };
-        }
-        if (top.label === CLIP_LABELS[1] && top.score >= 0.32) {
-          return { valid: true, type: 'eye', modelSource: 'CLIP ViT', title: 'Eye Region Detected', desc: 'Ocular region verified (CV demo only).' };
-        }
-      }
-    } catch {}
-  }
+function hasOcularCloseUpStructure(imgEl) {
+  try {
+    const S = 96;
+    const c = document.createElement('canvas');
+    c.width = S; c.height = S;
+    c.getContext('2d').drawImage(imgEl, 0, 0, S, S);
+    const data = c.getContext('2d').getImageData(0, 0, S, S).data;
+    let whitePx = 0, darkPx = 0, tissuePx = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+      const sat = (maxC - minC) / (maxC || 1);
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (r > 160 && g > 155 && b > 150 && sat < 0.24) whitePx++;
+      if (lum < 60) darkPx++;
+      if (r > g && r > b && (r - g) >= 10 && r >= 65) tissuePx++;
+    }
+    const tot = S * S;
+    const wF = whitePx / tot, dF = darkPx / tot, tF = tissuePx / tot;
+    return wF >= 0.04 && wF <= 0.45 && dF >= 0.04 && dF <= 0.45 && tF >= 0.14;
+  } catch { return false; }
+}
 
-  const [cocoPreds, facePreds, handPreds, mnPreds] = await Promise.all([
+function roiFromLandmark(pt, natW, natH, boxFrac = 0.34) {
+  if (!pt || !natW || !natH) return null;
+  const cx = clamp(pt[0] / natW, 0.1, 0.9), cy = clamp(pt[1] / natH, 0.1, 0.9);
+  const w = clamp(boxFrac, MIN_ROI_SIZE, 0.65), h = clamp(boxFrac, MIN_ROI_SIZE, 0.65);
+  return { x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h), w, h };
+}
+
+async function detectNailOrEyeWithModels(imgEl) {
+  const natW = imgEl.naturalWidth || imgEl.width;
+  const natH = imgEl.naturalHeight || imgEl.height;
+
+  const [clipOut, cocoPreds, facePreds, handPreds, mnPreds] = await Promise.all([
+    clipClassifier && imgEl.src ? clipClassifier(imgEl.src, CLIP_LABELS).catch(() => null) : Promise.resolve(null),
     cocoSsdModel ? cocoSsdModel.detect(imgEl).catch(() => []) : Promise.resolve([]),
     blazefaceModel ? blazefaceModel.estimateFaces(imgEl, false).catch(() => []) : Promise.resolve([]),
     handposeModel ? handposeModel.estimateHands(imgEl).catch(() => []) : Promise.resolve([]),
     mobilenetModel ? mobilenetModel.classify(imgEl, 5).catch(() => []) : Promise.resolve([]),
   ]);
 
-  const cartoonCheck = await detectCartoonOrIllustration(imgEl, mnPreds);
-  if (cartoonCheck.isCartoon) {
-    return { valid: false, type: 'invalid', title: 'Cartoon or Illustration Detected', desc: 'Please upload a real camera photo.' };
-  }
-
   const handConf = handPreds.length > 0 ? (handPreds[0].handInViewConfidence ?? 1) : 0;
   const hasHand = handConf >= 0.65;
+  const handRoi = hasHand && handPreds[0].annotations?.middleFinger?.[3]
+    ? roiFromLandmark(handPreds[0].annotations.middleFinger[3], natW, natH, 0.36) : null;
+
   let faceConf = 0;
   if (facePreds.length > 0) {
     const p = facePreds[0].probability;
     faceConf = Array.isArray(p) ? p[0] : (p ?? 0);
   }
   const hasFace = faceConf >= 0.70;
+  const eyeRoi = hasFace && facePreds[0].landmarks?.[0]
+    ? roiFromLandmark(facePreds[0].landmarks[0], natW, natH, 0.28) : null;
+
+  if (Array.isArray(clipOut) && clipOut.length > 0) {
+    const scoreMap = Object.fromEntries(clipOut.map(c => [c.label, c.score]));
+    const nailS = scoreMap[CLIP_LABELS[0]] ?? 0;
+    const eyeS = scoreMap[CLIP_LABELS[1]] ?? 0;
+    const cartS = scoreMap[CLIP_LABELS[2]] ?? 0;
+    const docS = scoreMap[CLIP_LABELS[3]] ?? 0;
+    const objS = scoreMap[CLIP_LABELS[4]] ?? 0;
+    const invalidS = Math.max(cartS, docS, objS);
+
+    if (cartS >= 0.30 && cartS > Math.max(nailS, eyeS)) {
+      return { valid: false, type: 'invalid', title: 'Cartoon or Illustration Detected', desc: 'Please upload a real camera photo.' };
+    }
+    if (invalidS >= 0.32 && invalidS > Math.max(nailS, eyeS)) {
+      return { valid: false, type: 'invalid', title: 'Not a Nail or Eye Photo', desc: 'Please upload a fingernail bed or eye photo.' };
+    }
+    if (nailS >= 0.28 && nailS >= eyeS && nailS > invalidS) {
+      return { valid: true, type: 'nail', modelSource: 'CLIP ViT', suggestedRoi: handRoi, title: 'Nail / Hand Detected', desc: 'Fingernail region verified.' };
+    }
+    if (eyeS >= 0.28 && eyeS > nailS && eyeS > invalidS) {
+      return { valid: true, type: 'eye', modelSource: 'CLIP ViT', suggestedRoi: eyeRoi, title: 'Eye Region Detected', desc: 'Ocular region verified (CV demo only).' };
+    }
+  }
+
+  const cartoonCheck = await detectCartoonOrIllustration(imgEl, mnPreds);
+  if (cartoonCheck.isCartoon) {
+    return { valid: false, type: 'invalid', title: 'Cartoon or Illustration Detected', desc: 'Please upload a real camera photo.' };
+  }
 
   const nonPerson = (cocoPreds || []).filter(o => o.class !== 'person' && o.score >= 0.35).sort((a, b) => b.score - a.score);
   if (nonPerson.length > 0 && !hasHand && !hasFace) {
@@ -668,10 +718,11 @@ async function detectNailOrEyeWithModels(imgEl) {
   }
 
   if (hasHand || (mnNail >= 0.10 && mnNail >= mnEye)) {
-    return { valid: true, type: 'nail', modelSource: hasHand ? 'Handpose' : 'MobileNet', title: 'Nail / Hand Detected', desc: 'Fingernail region verified.' };
+    return { valid: true, type: 'nail', modelSource: hasHand ? 'Handpose' : 'MobileNet', suggestedRoi: handRoi, title: 'Nail / Hand Detected', desc: 'Fingernail region verified.' };
   }
-  if (hasFace || mnEye >= 0.10) {
-    return { valid: true, type: 'eye', modelSource: hasFace ? 'BlazeFace' : 'MobileNet', title: 'Eye Region Detected', desc: 'Ocular region verified (CV demo only).' };
+  if (hasFace || mnEye >= 0.08 || hasOcularCloseUpStructure(imgEl)) {
+    const src = hasFace ? 'BlazeFace' : (mnEye >= 0.08 ? 'MobileNet' : 'Ocular Fallback');
+    return { valid: true, type: 'eye', modelSource: src, suggestedRoi: eyeRoi, title: 'Eye Region Detected', desc: 'Ocular region verified (CV demo only).' };
   }
 
   const guess = nonPerson[0]?.class || (mnPreds[0]?.className ? mnPreds[0].className.split(',')[0] : 'unrecognized subject');
@@ -738,7 +789,7 @@ heatmapToggleBtn?.addEventListener('click', (e) => {
 function scheduleHeatmapRender() {
   if (!heatmapEnabled || !hasImage) return;
   if (heatmapRafId) cancelAnimationFrame(heatmapRafId);
-  heatmapRafId = requestAnimationFrame(() => renderHeatmapOverlay().catch(() => {}));
+  heatmapRafId = requestAnimationFrame(() => renderHeatmapOverlay().catch(() => { }));
 }
 
 async function renderHeatmapOverlay() {
@@ -995,27 +1046,41 @@ function renderResults(r) {
   const sourceNames = { nail: 'Nail Bed', sclera: 'Eye Sclera', conjunctiva: 'Inner Eyelid' };
   resultRegionBadge.textContent = `Region: ${sourceNames[r.source]}`;
 
+  if (qualityDetailsSection) qualityDetailsSection.open = false;
+
   if (r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null) {
-    const absErr = Math.abs(r.v3ResearchOut - r.approvedSample.lab_hb_g_dl);
+    const est = r.v3ResearchOut;
+    const lab = r.approvedSample.lab_hb_g_dl;
+    const absErr = Math.abs(est - lab);
     resultHeadline.textContent = 'Experimental Hemoglobin Report';
-    resultSummaryText.textContent = `For this approved CC0 sample, the V3 model estimated ${r.v3ResearchOut.toFixed(2)} g/dL compared to the dataset's laboratory reference of ${r.approvedSample.lab_hb_g_dl.toFixed(1)} g/dL (absolute error ${absErr.toFixed(2)} g/dL).`;
+    resultSummaryText.textContent = `For this approved CC0 sample, the V3 model estimated ${est.toFixed(2)} g/dL compared to the dataset's laboratory CBC reference of ${lab.toFixed(1)} g/dL (absolute error ${absErr.toFixed(2)} g/dL).`;
     cc0ComparisonCard.classList.remove('hidden');
-    if (qualityDetailsSection) qualityDetailsSection.open = false;
-    cc0V3Val.textContent = `${r.v3ResearchOut.toFixed(2)} g/dL`;
-    cc0LabVal.textContent = `${r.approvedSample.lab_hb_g_dl.toFixed(1)} g/dL`;
+    hbUnavailableCard?.classList.add('hidden');
+    cc0V3Val.textContent = `${est.toFixed(2)} g/dL`;
+    cc0LabVal.textContent = `${lab.toFixed(1)} g/dL`;
     cc0DiffVal.textContent = `${absErr.toFixed(2)} g/dL`;
+    if (cc0MedicalNote) {
+      const rangeNote = lab < 12.0
+        ? 'The laboratory reference is below typical adult hemoglobin ranges (~12.0–17.5 g/dL), which in clinical practice can indicate low hemoglobin.'
+        : 'The laboratory reference falls within typical adult hemoglobin ranges (~12.0–17.5 g/dL).';
+      cc0MedicalNote.textContent = `${rangeNote} Here, the V3 fingernail colour model differs from the lab measurement by ${absErr.toFixed(2)} g/dL. Experimental research output only — not for clinical diagnosis.`;
+    }
     cc0ProvenanceNote.textContent = `Source: ${r.approvedSample.provenance?.doi || '10.6084/m9.figshare.25867432'} (${r.approvedSample.provenance?.license || 'CC0 1.0'}) · Not for clinical diagnosis.`;
-    renderCc0ComparisonChart(r.v3ResearchOut, r.approvedSample.lab_hb_g_dl);
+    renderCc0ComparisonChart(est, lab);
   } else if (r.source !== 'nail') {
-    resultHeadline.textContent = 'Ocular Vision & Quality Report';
-    resultSummaryText.textContent = 'Eye region detected for computer vision demonstration. The V3 Ridge model was trained exclusively on fingernails and is not applied to eye images.';
+    resultHeadline.textContent = 'Hemoglobin Estimation Unavailable';
+    resultSummaryText.textContent = 'Automatic detection identified an eye region. Hemoglobin estimation is unavailable for ocular images.';
     cc0ComparisonCard.classList.add('hidden');
-    if (qualityDetailsSection) qualityDetailsSection.open = true;
+    hbUnavailableCard?.classList.remove('hidden');
+    if (hbUnavailableTitle) hbUnavailableTitle.textContent = 'Eye Region Detected — Fingernail Model Not Applicable';
+    if (hbUnavailableBody) hbUnavailableBody.textContent = 'The V3 Ridge regression model was trained exclusively on fingernail-bed images and is never applied to eye (sclera or inner eyelid) photos. No hemoglobin value or anemia probability is fabricated. Select an approved CC0 fingernail sample to view experimental hemoglobin estimation.';
   } else {
-    resultHeadline.textContent = 'Non-Diagnostic Colour & Quality Report';
-    resultSummaryText.textContent = 'Your photo passed region verification. Personal hemoglobin predictions and medical risk scores are disabled because this prototype has not completed clinical validation.';
+    resultHeadline.textContent = 'Hemoglobin Estimation Unavailable';
+    resultSummaryText.textContent = 'Automatic detection verified a fingernail region, but personal hemoglobin estimation is disabled pending clinical validation.';
     cc0ComparisonCard.classList.add('hidden');
-    if (qualityDetailsSection) qualityDetailsSection.open = true;
+    hbUnavailableCard?.classList.remove('hidden');
+    if (hbUnavailableTitle) hbUnavailableTitle.textContent = 'Personal Screening Disabled — Research Validation Required';
+    if (hbUnavailableBody) hbUnavailableBody.textContent = 'This prototype has not completed clinical validation, so numerical hemoglobin predictions and anemia risk scores are disabled for arbitrary uploads. Select one of the approved CC0 fingernail research samples on the left to inspect live V3 hemoglobin estimation against laboratory CBC values.';
   }
 
   // Quality ring (defined 0-100 deterministic score)
@@ -1115,10 +1180,15 @@ rescanBtn?.addEventListener('click', () => clearCurrentImage());
 
 printBtn?.addEventListener('click', () => {
   if (!lastResult) return;
+  window.print();
+});
+
+downloadBtn?.addEventListener('click', () => {
+  if (!lastResult) return;
   const r = lastResult;
   const isCc0 = Boolean(r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null);
   const text = [
-    isCc0 ? '=== Experimental Hemoglobin Report — Not for Clinical Diagnosis ===' : '=== 404: Iron Not Found — Non-Diagnostic Quality Report ===',
+    isCc0 ? '=== Experimental Hemoglobin Report — Not for Clinical Diagnosis ===' : '=== 404: Iron Not Found — Hemoglobin Research Report ===',
     `Date: ${new Date().toLocaleString()}`,
     `Region: ${r.source}`,
     ...(isCc0 ? [
@@ -1126,7 +1196,9 @@ printBtn?.addEventListener('click', () => {
       `Estimated Hemoglobin (V3): ${r.v3ResearchOut.toFixed(2)} g/dL`,
       `Laboratory Reference:      ${r.approvedSample.lab_hb_g_dl.toFixed(1)} g/dL`,
       `Absolute Prediction Error: ${Math.abs(r.v3ResearchOut - r.approvedSample.lab_hb_g_dl).toFixed(2)} g/dL`,
-    ] : []),
+    ] : [
+      'Hemoglobin Estimation: Unavailable (non-diagnostic / unvalidated or non-fingernail region)',
+    ]),
     `Image Quality Score: ${r.quality.definedScore}/100 (${r.quality.blurLabel}, ${r.quality.exposureLabel}, ${r.quality.colorLabel})`,
     'Disclaimer: Experimental research prototype only. Not for clinical diagnosis.',
   ].join('\n');
@@ -1134,7 +1206,7 @@ printBtn?.addEventListener('click', () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = isCc0 ? 'experimental-hemoglobin-report.txt' : 'image-quality-report.txt';
+  a.download = isCc0 ? 'experimental-hemoglobin-report.txt' : 'anemia-research-report.txt';
   a.click();
   URL.revokeObjectURL(url);
   showToast('Downloaded report (.txt).');
@@ -1151,7 +1223,7 @@ shareBtn?.addEventListener('click', () => {
     ...(r.approvedSample && r.v3ResearchOut !== null ? [`CC0 Sample V3 Output: ${r.v3ResearchOut.toFixed(2)} g/dL (Lab Ref: ${r.approvedSample.lab_hb_g_dl.toFixed(1)} g/dL)`] : []),
     'Disclaimer: Experimental research prototype only. Not for medical diagnosis.',
   ];
-  navigator.clipboard.writeText(lines.join('\n')).then(() => showToast('Report copied to clipboard.')).catch(() => {});
+  navigator.clipboard.writeText(lines.join('\n')).then(() => showToast('Report copied to clipboard.')).catch(() => { });
 });
 
 /* ═══════════════════════════════════════════════════════════════

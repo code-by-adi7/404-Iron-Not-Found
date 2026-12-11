@@ -66,7 +66,8 @@
           <span class="engine-dot" id="model-status-spinner"></span>
           <span class="engine-text" id="model-status-text">Warming AI…</span>
         </div>
-        <button class="theme-toggle" id="theme-toggle-btn" type="button" aria-label="Toggle dark mode" title="Toggle dark/light theme">
+        <button class="theme-toggle" id="theme-toggle-btn" type="button" aria-label="Toggle dark mode"
+          title="Toggle dark/light theme">
           <i data-lucide="moon" id="theme-icon-moon" width="17" height="17"></i>
           <i data-lucide="sun" id="theme-icon-sun" class="hidden" width="17" height="17"></i>
         </button>
@@ -89,7 +90,8 @@
             <div class="panel-head">
               <div>
                 <h1 class="panel-title">Image Analysis</h1>
-                <p class="panel-sub">Select an approved CC0 research sample for hemoglobin report testing, or upload a photo for non-diagnostic quality analysis.</p>
+                <p class="panel-sub">Select an approved CC0 research sample for hemoglobin report testing, or upload a
+                  photo for non-diagnostic quality analysis.</p>
               </div>
             </div>
 
@@ -140,10 +142,12 @@
                     <button class="btn btn-ghost btn-xs" id="reset-roi-btn" type="button" title="Reset focus box">
                       <i data-lucide="rotate-ccw" width="14" height="14"></i> Reset
                     </button>
-                    <button class="btn btn-ghost btn-xs" id="heatmap-toggle-btn" type="button" aria-pressed="false" title="Toggle spatial color heatmap">
+                    <button class="btn btn-ghost btn-xs" id="heatmap-toggle-btn" type="button" aria-pressed="false"
+                      title="Toggle spatial color heatmap">
                       <i data-lucide="flame" width="14" height="14"></i> Heatmap
                     </button>
-                    <button class="btn btn-ghost btn-xs btn-danger" id="remove-img-btn" type="button" title="Remove image">
+                    <button class="btn btn-ghost btn-xs btn-danger" id="remove-img-btn" type="button"
+                      title="Remove image">
                       <i data-lucide="x" width="14" height="14"></i> Remove
                     </button>
                   </div>
@@ -156,7 +160,8 @@
                     <div class="skin-roi-box hidden" id="skin-roi-box" aria-label="Annotated Skin Reference ROI">
                       <span class="skin-roi-label">SKIN REF</span>
                     </div>
-                    <div class="roi-box" id="roi-box" tabindex="0" role="region" aria-label="Adjustable Region of Interest">
+                    <div class="roi-box" id="roi-box" tabindex="0" role="region"
+                      aria-label="Adjustable Region of Interest">
                       <span class="roi-label">ROI</span>
                       <span class="roi-handle roi-handle-nw" data-handle="nw"></span>
                       <span class="roi-handle roi-handle-ne" data-handle="ne"></span>
@@ -238,11 +243,13 @@
               <div class="empty-icon-wrap" aria-hidden="true">
                 <i data-lucide="scan-search" width="32" height="32"></i>
               </div>
-              <h2>Ready for Analysis</h2>
-              <p>Upload a photo or click an approved CC0 research sample on the left, then press <strong>Analyze Image</strong> to inspect region recognition, colour balance, and image quality.</p>
+              <h2>Ready for Anemia Research Screening</h2>
+              <p>Select an <strong>approved CC0 fingernail sample</strong> on the left to run experimental hemoglobin
+                estimation (g/dL), or upload a fingernail or eye photo for automatic region recognition.</p>
               <div class="safety-callout">
                 <i data-lucide="shield-alert" width="16" height="16"></i>
-                <span>Experimental research tool only — personal hemoglobin predictions are disabled.</span>
+                <span>Experimental research prototype only — personal hemoglobin predictions and clinical diagnoses are
+                  disabled.</span>
               </div>
             </div>
 
@@ -252,7 +259,7 @@
               <div class="skeleton-line w-70"></div>
               <div class="skeleton-line w-90"></div>
               <div class="skeleton-line w-55"></div>
-              <p class="loading-caption">Extracting ROI colour &amp; quality telemetry…</p>
+              <p class="loading-caption">Running anemia research analysis…</p>
             </div>
 
             <!-- Populated Results -->
@@ -267,7 +274,10 @@
                     <i data-lucide="copy" width="14" height="14"></i> Copy
                   </button>
                   <button class="btn btn-outline btn-xs" id="print-btn" type="button">
-                    <i data-lucide="printer" width="14" height="14"></i> Print / Save
+                    <i data-lucide="printer" width="14" height="14"></i> Print
+                  </button>
+                  <button class="btn btn-outline btn-xs" id="download-btn" type="button">
+                    <i data-lucide="download" width="14" height="14"></i> Download
                   </button>
                 </div>
               </div>
@@ -300,11 +310,21 @@
                 <div class="cc0-chart-wrap">
                   <canvas id="cc0-hb-bar-chart" aria-label="Estimated vs laboratory hemoglobin comparison"></canvas>
                 </div>
+                <p class="cc0-medical-note" id="cc0-medical-note"></p>
                 <p class="mini-card-note" id="cc0-provenance-note"></p>
               </div>
 
-              <!-- Image Quality & Colour Section (collapsed for approved samples, open for arbitrary uploads) -->
-              <details class="tech-details" id="quality-details-section" open>
+              <!-- Unavailable Notice (for unsupported personal uploads or eye images) -->
+              <div class="metric-card hb-unavailable-card hidden" id="hb-unavailable-card">
+                <div class="comp-card-head">
+                  <span class="mini-card-label" id="hb-unavailable-title">Hemoglobin Estimation Unavailable</span>
+                  <span class="cc0-tag">Research Restriction</span>
+                </div>
+                <p class="hb-unavailable-body" id="hb-unavailable-body"></p>
+              </div>
+
+              <!-- Image Quality & Colour Section (collapsed secondary section) -->
+              <details class="tech-details" id="quality-details-section">
                 <summary>
                   <span>Image Quality &amp; Colour Analysis</span>
                   <i data-lucide="chevron-down" width="16" height="16"></i>
@@ -325,7 +345,8 @@
                           <span class="q-ring-unit">/ 100</span>
                         </div>
                       </div>
-                      <p class="mini-card-note" id="quality-score-desc">Weighted sharpness, brightness &amp; colour neutrality</p>
+                      <p class="mini-card-note" id="quality-score-desc">Weighted sharpness, brightness &amp; colour
+                        neutrality</p>
                     </div>
 
                     <div class="metric-card rgb-chart-card">
@@ -346,7 +367,9 @@
                           <span>Sharpness</span>
                           <span class="hbar-val" id="bar-val-sharpness">—</span>
                         </div>
-                        <div class="hbar-track"><div class="hbar-fill" id="bar-fill-sharpness"></div></div>
+                        <div class="hbar-track">
+                          <div class="hbar-fill" id="bar-fill-sharpness"></div>
+                        </div>
                         <p class="hbar-hint">Edge clarity measured via 2D Laplacian variance.</p>
                       </div>
                       <div class="hbar-row">
@@ -354,7 +377,9 @@
                           <span>Brightness</span>
                           <span class="hbar-val" id="bar-val-brightness">—</span>
                         </div>
-                        <div class="hbar-track"><div class="hbar-fill" id="bar-fill-brightness"></div></div>
+                        <div class="hbar-track">
+                          <div class="hbar-fill" id="bar-fill-brightness"></div>
+                        </div>
                         <p class="hbar-hint">Perceived luminance centered around balanced daylight exposure.</p>
                       </div>
                       <div class="hbar-row">
@@ -362,7 +387,9 @@
                           <span>Colour Balance</span>
                           <span class="hbar-val" id="bar-val-color">—</span>
                         </div>
-                        <div class="hbar-track"><div class="hbar-fill" id="bar-fill-color"></div></div>
+                        <div class="hbar-track">
+                          <div class="hbar-fill" id="bar-fill-color"></div>
+                        </div>
                         <p class="hbar-hint">Channel neutrality; lower values indicate warm or cool tinting.</p>
                       </div>
                       <div class="hbar-row">
@@ -370,7 +397,9 @@
                           <span>Region Visibility</span>
                           <span class="hbar-val" id="bar-val-visibility">—</span>
                         </div>
-                        <div class="hbar-track"><div class="hbar-fill" id="bar-fill-visibility"></div></div>
+                        <div class="hbar-track">
+                          <div class="hbar-fill" id="bar-fill-visibility"></div>
+                        </div>
                         <p class="hbar-hint">Portion of the image framed inside the active focus box.</p>
                       </div>
                     </div>
@@ -405,7 +434,8 @@
         <div class="page-header">
           <div>
             <h1 class="page-title">Research Evaluation</h1>
-            <p class="page-sub">Measured performance on held-out patients from Figshare DOI <code>10.6084/m9.figshare.25867432</code> (CC0 Public Domain).</p>
+            <p class="page-sub">Measured performance on held-out patients from Figshare DOI
+              <code>10.6084/m9.figshare.25867432</code> (CC0 Public Domain).</p>
           </div>
           <span class="status-chip" id="eval-status">Loading reports…</span>
         </div>
@@ -413,8 +443,12 @@
         <!-- Plain-Language Overview -->
         <div class="panel research-summary-card">
           <p>
-            <strong>Why V3 focuses on lighting robustness:</strong> In earlier tests, raw colour features achieved higher accuracy under ideal lab lighting (<code>R² = 0.5027</code>) but degraded sharply when brightness or colour temperature changed.
-            The <strong>V3 Robust Ridge</strong> model applies skin-patch colour constancy and training-only illumination augmentation, maintaining steady error (<code>1.60–1.70 g/dL</code> MAE) across dim, bright, warm, cool, and blurred conditions.
+            <strong>Why V3 focuses on lighting robustness:</strong> In earlier tests, raw colour features achieved
+            higher accuracy under ideal lab lighting (<code>R² = 0.5027</code>) but degraded sharply when brightness or
+            colour temperature changed.
+            The <strong>V3 Robust Ridge</strong> model applies skin-patch colour constancy and training-only
+            illumination augmentation, maintaining steady error (<code>1.60–1.70 g/dL</code> MAE) across dim, bright,
+            warm, cool, and blurred conditions.
           </p>
         </div>
 
@@ -425,7 +459,8 @@
             <div class="chart-box-sm">
               <canvas id="dataset-donut-chart" aria-label="Dataset split donut chart"></canvas>
             </div>
-            <p class="mini-card-note" id="dataset-split-note">250 unique patients · 212 development / 38 held-out test</p>
+            <p class="mini-card-note" id="dataset-split-note">250 unique patients · 212 development / 38 held-out test
+            </p>
           </div>
 
           <div class="panel chart-card">
@@ -471,7 +506,10 @@
               </table>
             </div>
             <p class="parity-note">
-              <strong>Numerical Parity:</strong> Pre-extracted 16-d feature-vector parity matches Python within <code>6.88e-7</code> max difference; full image-to-feature browser preprocessing (canvas decoding + von Kries truncation + OpenCV-matched LAB/HSV) matches Python within <code>3.89e-3</code> to <code>1.07e-2</code> g/dL on CC0 samples.
+              <strong>Numerical Parity:</strong> Pre-extracted 16-d feature-vector parity matches Python within
+              <code>6.88e-7</code> max difference; full image-to-feature browser preprocessing (canvas decoding + von
+              Kries truncation + OpenCV-matched LAB/HSV) matches Python within <code>3.89e-3</code> to
+              <code>1.07e-2</code> g/dL on CC0 samples.
             </p>
           </div>
         </details>
@@ -492,19 +530,27 @@
           <div class="panel about-card">
             <i data-lucide="cpu" class="about-icon"></i>
             <h2>On-Device AI Architecture</h2>
-            <p>All image validation (CLIP ViT-B/32, MobileNet v2, Handpose, BlazeFace, COCO-SSD) and colour feature extraction run locally in your browser via TensorFlow.js and Transformers.js. No photos are uploaded to external servers.</p>
+            <p>All image validation (CLIP ViT-B/32, MobileNet v2, Handpose, BlazeFace, COCO-SSD) and colour feature
+              extraction run locally in your browser via TensorFlow.js and Transformers.js. No photos are uploaded to
+              external servers.</p>
           </div>
 
           <div class="panel about-card">
             <i data-lucide="database" class="about-icon"></i>
             <h2>Dataset &amp; Provenance</h2>
-            <p>Research evaluations and demo samples are sourced from <em>"Dataset of human skin and fingernails images for non-invasive haemoglobin level assessment"</em> (Yakimov et al., <em>Scientific Data</em>), Figshare DOI <code>10.6084/m9.figshare.25867432</code> under the <strong>CC0 1.0 Public Domain</strong> licence.</p>
+            <p>Research evaluations and demo samples are sourced from <em>"Dataset of human skin and fingernails images
+                for non-invasive haemoglobin level assessment"</em> (Yakimov et al., <em>Scientific Data</em>), Figshare
+              DOI <code>10.6084/m9.figshare.25867432</code> under the <strong>CC0 1.0 Public Domain</strong> licence.
+            </p>
           </div>
 
           <div class="panel about-card">
             <i data-lucide="shield-check" class="about-icon"></i>
             <h2>Clinical Safety Policy</h2>
-            <p>This prototype has <strong>not</strong> completed external multi-site clinical validation (<code>clinical_validated: false</code>). Personal hemoglobin predictions, anemia probabilities, and diagnostic advice are disabled. Always consult a healthcare professional for a laboratory blood test (CBC).</p>
+            <p>This prototype has <strong>not</strong> completed external multi-site clinical validation
+              (<code>clinical_validated: false</code>). Personal hemoglobin predictions, anemia probabilities, and
+              diagnostic advice are disabled. Always consult a healthcare professional for a laboratory blood test
+              (CBC).</p>
           </div>
         </div>
       </section>
