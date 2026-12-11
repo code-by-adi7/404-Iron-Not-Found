@@ -474,6 +474,7 @@ function clearCurrentImage() {
   uploadIdle.classList.remove('hidden');
   uploadPreview.classList.add('hidden');
   detectBanner.classList.add('hidden');
+  roiBox?.classList.remove('hidden');
   heatmapCanvas.classList.add('hidden');
   heatmapEnabled = false;
   heatmapToggleBtn.setAttribute('aria-pressed', 'false');
@@ -668,6 +669,7 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
     imageValidated = true;
     detectBanner.classList.remove('hidden', 'is-valid', 'is-invalid');
     detectBanner.classList.add('is-valid');
+    roiBox?.classList.remove('hidden');
     detectIcon.textContent = isEyeSample ? '👁️' : '🧪';
     detectTitle.textContent = detection.title;
     detectDesc.textContent = detection.desc;
@@ -703,13 +705,19 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
       applyRoiBoxStyles();
     }
     if (detection.type === 'nail') {
+      roiBox?.classList.remove('hidden');
       setSelectedSource('nail');
       autoSourceHint.textContent = `Auto-selected: Nail Bed (${detection.modelSource})`;
     } else if (detection.type === 'eye') {
       setSelectedSource('conjunctiva');
-      autoSourceHint.textContent = detection.conjunctivaLocalized
-        ? `Auto-detected: Eye Region (Experimental Lower-Lid ROI · ${detection.modelSource})`
-        : `Auto-detected: Eye Region (Conjunctiva Localization Uncertain · ${detection.modelSource})`;
+      if (detection.conjunctivaLocalized) {
+        roiBox?.classList.remove('hidden');
+        autoSourceHint.textContent = `Auto-detected: Eye Region (Experimental Lower-Lid ROI · ${detection.modelSource})`;
+      } else {
+        // Hide misleading rectangular ROI over eyelashes when localization is uncertain
+        roiBox?.classList.add('hidden');
+        autoSourceHint.textContent = `Auto-detected: Eye Region (Conjunctiva Localization Uncertain · ${detection.modelSource})`;
+      }
       if (unetModel && !activeApprovedSample) {
         await runUnetSegmentation(previewImg);
       } else {
@@ -718,6 +726,7 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
     }
     if (detection.type === 'nail') clearSegMaskOverlay();
   } else if (!detection.valid) {
+    roiBox?.classList.remove('hidden');
     clearSegMaskOverlay();
     autoSourceHint.textContent = 'Upload a valid nail or eye photo';
     showToast('Please upload a real nail or eye photo.');
@@ -1179,24 +1188,21 @@ function extractEyeSegmentedFeatures(canvas) {
   const w = canvas.width, h = canvas.height;
   const data = ctx.getImageData(0, 0, w, h).data;
 
-  // Corner-based exact white (255,255,255), black (0,0,0), or transparent (a===0) background detection
+  // Corner-based exact white (255,255,255) or black (0,0,0) background detection (matching 3-ch cv2.imread)
   const cornerCoords = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]];
-  let whiteCorners = 0, blackCorners = 0, alphaCorners = 0;
+  let whiteCorners = 0, blackCorners = 0;
   for (const [cx, cy] of cornerCoords) {
     const idx = (cy * w + cx) * 4;
-    const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3];
-    if (a === 0) alphaCorners++;
+    const r = data[idx], g = data[idx + 1], b = data[idx + 2];
     if (r === 255 && g === 255 && b === 255) whiteCorners++;
     if (r === 0 && g === 0 && b === 0) blackCorners++;
   }
-  const exclAlpha = alphaCorners >= 2;
   const exclWhite = whiteCorners >= 2;
   const exclBlack = blackCorners >= 2;
 
   const fgIndices = [];
   for (let i = 0; i < data.length; i += 4) {
-    const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
-    if (exclAlpha && a === 0) continue;
+    const r = data[i], g = data[i + 1], b = data[i + 2];
     if (exclWhite && r === 255 && g === 255 && b === 255) continue;
     if (exclBlack && r === 0 && g === 0 && b === 0) continue;
     fgIndices.push(i);
@@ -1271,6 +1277,77 @@ function getAnnotatedCanvas(tlbr, innerTrim = 0) {
   return canvas;
 }
 
+async function decodePngRgba(buf) {
+  if (typeof DecompressionStream === 'undefined') return null;
+  const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (u8.length < 33 || u8[0] !== 137 || u8[1] !== 80 || u8[2] !== 78 || u8[3] !== 71) return null;
+  const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let pos = 8, w = 0, h = 0, bd = 0, ct = 0, inter = 0;
+  const idats = [];
+  while (pos + 8 <= u8.length) {
+    const len = view.getUint32(pos, false);
+    const type = String.fromCharCode(u8[pos + 4], u8[pos + 5], u8[pos + 6], u8[pos + 7]);
+    const dataStart = pos + 8;
+    if (type === 'IHDR') {
+      w = view.getUint32(dataStart, false);
+      h = view.getUint32(dataStart + 4, false);
+      bd = u8[dataStart + 8];
+      ct = u8[dataStart + 9];
+      inter = u8[dataStart + 12];
+      if (bd !== 8 || (ct !== 6 && ct !== 2) || inter !== 0) return null;
+    } else if (type === 'IDAT') {
+      idats.push(u8.subarray(dataStart, dataStart + len));
+    } else if (type === 'IEND') {
+      break;
+    }
+    pos += 12 + len;
+  }
+  if (!w || !h || !idats.length) return null;
+  const compressed = new Uint8Array(idats.reduce((a, b) => a + b.length, 0));
+  let off = 0;
+  for (const c of idats) { compressed.set(c, off); off += c.length; }
+  const ds = new DecompressionStream('deflate');
+  const writer = ds.writable.getWriter();
+  writer.write(compressed);
+  writer.close();
+  const raw = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+  const bpp = ct === 6 ? 4 : 3;
+  const stride = w * bpp;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  const prev = new Uint8Array(stride);
+  const cur = new Uint8Array(stride);
+  const paeth = (a, b, c) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    return (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+  };
+  for (let y = 0; y < h; y++) {
+    const rowStart = y * (stride + 1);
+    const ftype = raw[rowStart];
+    for (let x = 0; x < stride; x++) {
+      const xVal = raw[rowStart + 1 + x];
+      const a = x >= bpp ? cur[x - bpp] : 0;
+      const b = prev[x];
+      const c = x >= bpp ? prev[x - bpp] : 0;
+      if (ftype === 0) cur[x] = xVal;
+      else if (ftype === 1) cur[x] = (xVal + a) & 255;
+      else if (ftype === 2) cur[x] = (xVal + b) & 255;
+      else if (ftype === 3) cur[x] = (xVal + ((a + b) >> 1)) & 255;
+      else if (ftype === 4) cur[x] = (xVal + paeth(a, b, c)) & 255;
+    }
+    for (let x = 0; x < w; x++) {
+      const dst = (y * w + x) * 4;
+      const src = x * bpp;
+      rgba[dst] = cur[src];
+      rgba[dst + 1] = cur[src + 1];
+      rgba[dst + 2] = cur[src + 2];
+      rgba[dst + 3] = 255; // Match 3-channel cv2.imread() (alpha discarded, raw RGB preserved)
+    }
+    prev.set(cur);
+  }
+  return { width: w, height: h, data: rgba };
+}
+
 async function getRawUnconvertedCanvas(imgEl) {
   const natW = imgEl.naturalWidth || imgEl.width;
   const natH = imgEl.naturalHeight || imgEl.height;
@@ -1278,15 +1355,24 @@ async function getRawUnconvertedCanvas(imgEl) {
   canvas.width = natW;
   canvas.height = natH;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (typeof createImageBitmap === 'function' && imgEl.src) {
+  if (imgEl.src) {
     try {
       const resp = await fetch(imgEl.src);
-      const blob = await resp.blob();
-      // Bypass browser ICC profile color-space conversion and alpha premultiplication so RGB matches cv2.imread()
-      const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-      ctx.drawImage(bmp, 0, 0, natW, natH);
-      bmp.close?.();
-      return canvas;
+      const buf = await resp.arrayBuffer();
+      const png = await decodePngRgba(buf);
+      if (png) {
+        canvas.width = png.width;
+        canvas.height = png.height;
+        ctx.putImageData(new ImageData(png.data, png.width, png.height), 0, 0);
+        return canvas;
+      }
+      if (typeof createImageBitmap === 'function') {
+        const blob = new Blob([buf]);
+        const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+        ctx.drawImage(bmp, 0, 0, natW, natH);
+        bmp.close?.();
+        return canvas;
+      }
     } catch (_) { /* fallback below */ }
   }
   ctx.drawImage(imgEl, 0, 0, natW, natH);
@@ -1368,9 +1454,12 @@ analyzeBtn?.addEventListener('click', async () => {
       eyeResearchOut: eyePred,
       diagnostics: {
         detectedModality: `${source} (${lastDetection?.modelSource || 'unknown'})`,
-        loadedModels: `Nail V3: ${v3Weights ? 'Loaded' : 'Missing'} | Eye V1: ${eyeWeights ? 'Loaded' : 'Missing'}`,
+        loadedModels: `Nail V3: ${v3Weights ? 'Loaded' : 'Missing'} | Eye V1: ${eyeWeights ? 'Loaded' : 'Missing'} | U-Net V1: ${unetModel ? 'Loaded' : 'Missing'}`,
         sampleEligibility: activeApprovedSample ? `Approved (${isEyeSample ? 'Eye' : 'Nail'}: ${activeApprovedSample.id})` : 'Ineligible (Unvalidated Personal Upload)',
         featureExtractionStatus: featStatus,
+        unetSegmentationStats: lastSegMaskData
+          ? `Coverage ${lastSegMaskData.coveragePct.toFixed(2)}% | Max Prob ${lastSegMaskData.maxProb.toFixed(3)} | Mean Prob ${lastSegMaskData.meanProb.toFixed(3)} | ${lastSegMaskData.reliable ? 'Plausible' : 'Unreliable (OOD / scattered)'}`
+          : 'Not run / Not applicable',
         inferenceInvoked,
         renderingSucceeded: 'Pending',
         unavailableReason: unavailableReason || 'None (Experimental prediction rendered)',
@@ -1453,9 +1542,10 @@ function renderResults(r) {
       const v3c = loadedV3Report?.independent_holdout_robust_v3?.clean;
       const v3MaeStr = v3c?.mae_g_dl != null ? v3c.mae_g_dl.toFixed(2) : '1.61';
       const v3R2Str = v3c?.r2 != null ? v3c.r2.toFixed(2) : '0.24';
+      const eyeParityOk = absErr !== null && absErr < 0.02;
       cc0MedicalNote.textContent = isEye
-        ? 'Computational parity confirms exact agreement between JavaScript and Python feature/RF execution on this segmented sample — it does NOT establish clinical diagnostic accuracy. Lab Hb values for private samples are withheld; Eye V1 has negative cross-country R², cool-light sensitivity (2.25 g/dL MAE), and no clinical validation.'
-        : `Hemoglobin carries oxygen in red blood cells (~12.0–17.5 g/dL typical adult reference). Computational parity is verified, but clinical accuracy is limited (V3 clean MAE ${v3MaeStr} g/dL, R² ${v3R2Str}) and differs here by ${absErr.toFixed(2)} g/dL. Experimental research only — not for clinical diagnosis.`;
+        ? `${eyeParityOk ? 'Computational image-level parity is within 0.02 g/dL.' : `Warning: image-level parity difference is ${absErr?.toFixed(4)} g/dL (>= 0.02 g/dL).`} Computational parity does NOT establish clinical diagnostic accuracy. Lab Hb values for private samples are withheld; Eye V1 has negative cross-country R², cool-light sensitivity (2.25 g/dL MAE), and no clinical validation.`
+        : `Hemoglobin carries oxygen in red blood cells (~12.0–17.5 g/dL typical adult reference). Vector parity is verified, but clinical accuracy is limited (V3 clean MAE ${v3MaeStr} g/dL, R² ${v3R2Str}) and differs here by ${absErr.toFixed(2)} g/dL. Experimental research only — not for clinical diagnosis.`;
     }
     cc0ProvenanceNote.textContent = isEye
       ? 'Source: Local private segmented palpebral conjunctiva reference (Eyes Defy Anemia, Kaggle) · Not redistributed · Not for clinical diagnosis.'
@@ -1519,6 +1609,7 @@ function renderResults(r) {
       `<p><strong>Loaded Models:</strong> ${d.loadedModels}</p>`,
       `<p><strong>Sample Eligibility:</strong> ${d.sampleEligibility}</p>`,
       `<p><strong>Feature Extraction:</strong> ${d.featureExtractionStatus}</p>`,
+      `<p><strong>U-Net Segmentation:</strong> ${d.unetSegmentationStats}</p>`,
       `<p><strong>Inference Invoked:</strong> ${d.inferenceInvoked}</p>`,
       `<p><strong>Result Rendering:</strong> ${d.renderingSucceeded}</p>`,
       `<p><strong>Unavailable Reason:</strong> ${d.unavailableReason}</p>`,
@@ -1988,17 +2079,25 @@ async function runUnetSegmentation(imgEl) {
     });
     const probs = await outTensor.data();
     const mask256 = new Uint8Array(65536);
-    let fgPixels = 0;
+    let fgPixels = 0, minProb = 1, maxProb = 0, sumProb = 0;
+    const regionCount = newW * newH;
     for (let y = padY; y < padY + newH; y++) {
       for (let x = padX; x < padX + newW; x++) {
         const idx = y * 256 + x;
-        if (probs[idx] >= 0.5) {
+        const p = probs[idx];
+        if (p < minProb) minProb = p;
+        if (p > maxProb) maxProb = p;
+        sumProb += p;
+        if (p >= 0.5) {
           mask256[idx] = 1;
           fgPixels++;
         }
       }
     }
-    lastSegMaskData = { mask256, padX, padY, newW, newH, natW, natH, fgPixels, coveragePct: (fgPixels / (newW * newH)) * 100 };
+    const coveragePct = (fgPixels / regionCount) * 100;
+    const meanProb = sumProb / regionCount;
+    const reliable = coveragePct >= 2.0 && coveragePct <= 55.0 && maxProb >= 0.70;
+    lastSegMaskData = { mask256, padX, padY, newW, newH, natW, natH, fgPixels, coveragePct, minProb, maxProb, meanProb, reliable };
     segMaskEnabled = true;
     segMaskToggleBtn?.classList.remove('hidden');
     segMaskToggleBtn?.setAttribute('aria-pressed', 'true');
@@ -2147,7 +2246,23 @@ async function autoLoadArtifacts() {
       }
     });
     eyeParityMaxDiff = maxEyeDiff;
-    if (eyeEvalStatusEl) eyeEvalStatusEl.textContent = `Eye V1 Parity ${maxEyeDiff.toExponential(2)} (Unvalidated)`;
+    let imgParityStr = 'Image Parity: Private samples excluded';
+    if (eyePrivateSamples.length > 0 && typeof DecompressionStream !== 'undefined') {
+      let maxImgDiff = 0, checked = 0;
+      for (const s of eyePrivateSamples) {
+        try {
+          const resp = await fetch(s.path);
+          if (!resp.ok) continue;
+          const dec = await decodePngRgba(await resp.arrayBuffer());
+          if (!dec) continue;
+          const feats = extractEyeSegmentedFeatures({ width: dec.width, height: dec.height, getContext: () => ({ getImageData: () => ({ data: dec.data }) }) });
+          const pred = predictRandomForest(feats, eyeWeights);
+          if (pred !== null) { maxImgDiff = Math.max(maxImgDiff, Math.abs(pred - s.expected_prediction)); checked++; }
+        } catch (_) { /* ignore */ }
+      }
+      if (checked === eyePrivateSamples.length) imgParityStr = `Image Parity ${maxImgDiff.toExponential(2)} (${checked}/5)`;
+    }
+    if (eyeEvalStatusEl) eyeEvalStatusEl.textContent = `Vector Parity ${maxEyeDiff.toExponential(2)} · ${imgParityStr}`;
   } else if (eyeEvalStatusEl) {
     eyeEvalStatusEl.textContent = eyeWeights ? 'Eye V1 Loaded (No Parity Ref)' : 'Eye V1 Missing';
   }
