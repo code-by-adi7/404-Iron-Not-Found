@@ -66,6 +66,8 @@
           <span class="engine-dot" id="model-status-spinner"></span>
           <span class="engine-text" id="model-status-text">Warming AI…</span>
         </div>
+        <span class="status-chip" id="nail-v3-status" title="Nail V3 Ridge weights status">Nail V3: Loading…</span>
+        <span class="status-chip" id="eye-v1-status" title="Eye V1 Random Forest weights status">Eye V1: Loading…</span>
         <button class="theme-toggle" id="theme-toggle-btn" type="button" aria-label="Toggle dark mode"
           title="Toggle dark/light theme">
           <i data-lucide="moon" id="theme-icon-moon" width="17" height="17"></i>
@@ -99,10 +101,17 @@
             <div class="sample-strip sample-strip-prominent">
               <span class="sample-strip-label">
                 <i data-lucide="flask-conical" width="15" height="15"></i>
-                Approved CC0 Research Samples (V3 Model Enabled):
+                Approved CC0 Fingernail Samples (Nail V3 Model):
               </span>
               <div class="sample-pills" id="sample-pills">
                 <span class="sample-loading-msg">Loading samples…</span>
+              </div>
+              <div class="hidden" id="eye-samples-wrap" style="margin-top: 0.6rem;">
+                <span class="sample-strip-label">
+                  <i data-lucide="eye" width="15" height="15"></i>
+                  Local Eye Research Samples (Eye V1 RF · Private):
+                </span>
+                <div class="sample-pills" id="eye-sample-pills"></div>
               </div>
             </div>
 
@@ -189,38 +198,10 @@
                   <input type="radio" name="source" value="nail" id="source-nail" />
                   <span class="source-name">Nail Bed</span>
                 </label>
-                <label class="source-btn" id="source-sclera-label">
-                  <input type="radio" name="source" value="sclera" id="source-sclera" />
-                  <span class="source-name">Eye Sclera</span>
-                </label>
                 <label class="source-btn" id="source-conjunctiva-label">
                   <input type="radio" name="source" value="conjunctiva" id="source-conjunctiva" />
-                  <span class="source-name">Inner Eyelid</span>
+                  <span class="source-name">Inner Eyelid (Conjunctiva)</span>
                 </label>
-              </div>
-            </div>
-
-            <div class="conditions-row">
-              <div class="field-group">
-                <label class="field-label" for="lighting">Lighting</label>
-                <select class="field-select" id="lighting" name="lighting">
-                  <option value="auto" selected>Auto-Detect</option>
-                  <option value="natural">Natural Daylight</option>
-                  <option value="indoor">Indoor Light</option>
-                  <option value="flash">Camera Flash</option>
-                  <option value="low">Low Light</option>
-                </select>
-              </div>
-              <div class="field-group">
-                <label class="field-label" for="skin-tone">Skin Tone</label>
-                <select class="field-select" id="skin-tone" name="skinTone">
-                  <option value="auto" selected>Auto-Detect</option>
-                  <option value="very-light">Very Light (I–II)</option>
-                  <option value="light">Light (III)</option>
-                  <option value="medium">Medium (IV)</option>
-                  <option value="olive">Olive / Brown (V)</option>
-                  <option value="dark">Dark (VI)</option>
-                </select>
               </div>
             </div>
 
@@ -287,29 +268,31 @@
                 <p id="result-summary-text"></p>
               </div>
 
-              <!-- Approved CC0 Fingernail Hemoglobin Research Report (ONLY for approved CC0 samples) -->
+              <!-- Experimental Hemoglobin Research Report (ONLY for authorized research samples) -->
               <div class="metric-card comparison-card hidden" id="cc0-comparison-card">
                 <div class="comp-card-head">
                   <span class="mini-card-label">Experimental Hemoglobin Report — Not for Clinical Diagnosis</span>
-                  <span class="cc0-tag">CC0 Dataset Sample</span>
+                  <span class="cc0-tag" id="cc0-card-tag">Research Sample</span>
                 </div>
                 <div class="comp-bars-grid">
                   <div class="comp-stat">
-                    <span class="comp-stat-lbl">Estimated Hb (V3)</span>
+                    <span class="comp-stat-lbl" id="cc0-est-lbl">Estimated Hb</span>
                     <span class="comp-stat-val" id="cc0-v3-val">—</span>
                   </div>
                   <div class="comp-stat">
-                    <span class="comp-stat-lbl">Lab Reference</span>
+                    <span class="comp-stat-lbl" id="cc0-ref-lbl">Lab Reference</span>
                     <span class="comp-stat-val" id="cc0-lab-val">—</span>
                   </div>
                   <div class="comp-stat">
-                    <span class="comp-stat-lbl">Absolute Error</span>
+                    <span class="comp-stat-lbl" id="cc0-diff-lbl">Absolute Error</span>
                     <span class="comp-stat-val" id="cc0-diff-val">—</span>
                   </div>
                 </div>
                 <div class="cc0-chart-wrap">
-                  <canvas id="cc0-hb-bar-chart" aria-label="Estimated vs laboratory hemoglobin comparison"></canvas>
+                  <canvas id="cc0-hb-bar-chart" aria-label="Estimated vs reference hemoglobin comparison"></canvas>
                 </div>
+                <div class="adv-metrics-strip" id="cc0-eval-metrics-strip" style="margin: 0.55rem 0;"></div>
+                <div class="adv-metrics-strip" id="cc0-feature-viz-strip" style="margin: 0.4rem 0;"></div>
                 <p class="cc0-medical-note" id="cc0-medical-note"></p>
                 <p class="mini-card-note" id="cc0-provenance-note"></p>
               </div>
@@ -416,6 +399,15 @@
                 <div class="tech-details-body" id="imaging-notes"></div>
               </details>
 
+              <!-- Expandable Developer Diagnostics Panel -->
+              <details class="tech-details" id="dev-diagnostics-panel">
+                <summary>
+                  <span>Developer Diagnostics</span>
+                  <i data-lucide="chevron-down" width="16" height="16"></i>
+                </summary>
+                <div class="tech-details-body" id="dev-diagnostics-body"></div>
+              </details>
+
               <div class="results-footer-actions">
                 <button class="btn btn-outline btn-sm" id="rescan-btn" type="button">
                   <i data-lucide="refresh-cw" width="14" height="14"></i> Analyze Another Image
@@ -513,6 +505,55 @@
             </p>
           </div>
         </details>
+
+        <!-- Eye V1 Random Forest Evaluation Subsection -->
+        <div class="page-header" style="margin-top: 1.5rem;">
+          <div>
+            <h2 class="page-title" style="font-size: 1.25rem;">Eye V1 Random Forest Evaluation (Palpebral Conjunctiva)</h2>
+            <p class="page-sub">217 patients · 173 development / 44 held-out test · 0 patient overlap · 100 trees · max depth 5 · 23 features</p>
+          </div>
+          <span class="status-chip" id="eye-eval-status">Checking Eye V1 parity…</span>
+        </div>
+
+        <div class="panel research-summary-card">
+          <div class="adv-metrics-strip" style="margin-bottom: 0.75rem;">
+            <div><span>Held-Out MAE:</span> <strong>1.388171 g/dL</strong></div>
+            <div><span>Held-Out RMSE:</span> <strong>1.795412 g/dL</strong></div>
+            <div><span>Held-Out R²:</span> <strong>0.445328</strong></div>
+            <div><span>Italy → India MAE:</span> <strong>1.813029 g/dL</strong></div>
+            <div><span>India → Italy MAE:</span> <strong>1.944596 g/dL</strong></div>
+          </div>
+          <p>
+            <strong>Disclosed Limitations:</strong> Cross-country generalization yields negative R²
+            (<code>-0.2031</code> Italy→India, <code>-0.3144</code> India→Italy), cool lighting degrades MAE to
+            <code>2.247154 g/dL</code> (<code>R² = -0.2017</code>), the dataset is limited to 217 patients, training
+            relies on manual palpebral conjunctiva segmentation (automatic browser ROI detection is experimental),
+            and independent external clinical validation has not yet been completed.
+          </p>
+        </div>
+
+        <div class="research-charts-grid">
+          <div class="panel chart-card">
+            <h2 class="mini-card-label">Eye V1 Lighting Robustness (Held-Out MAE g/dL)</h2>
+            <div class="chart-box-md">
+              <canvas id="eye-lighting-chart" aria-label="Eye V1 lighting robustness chart"></canvas>
+            </div>
+          </div>
+
+          <div class="panel chart-card">
+            <h2 class="mini-card-label">Eye V1 Cross-Country Generalization (MAE g/dL)</h2>
+            <div class="chart-box-md">
+              <canvas id="eye-cross-country-chart" aria-label="Eye V1 cross-country evaluation chart"></canvas>
+            </div>
+          </div>
+
+          <div class="panel chart-card chart-card-wide">
+            <h2 class="mini-card-label">Eye V1 Feature Ablation &amp; Model Comparison (CV vs Cross-Country MAE)</h2>
+            <div class="chart-box-md">
+              <canvas id="eye-ablation-chart" aria-label="Eye V1 feature ablation chart"></canvas>
+            </div>
+          </div>
+        </div>
       </section>
 
       <!-- ═══════════════════════════════════════════════════

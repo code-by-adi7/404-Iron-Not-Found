@@ -31,3 +31,4 @@ venv/
 # Exported local weights (optional — verify dataset license before committing)
 tfjs_model/
 evaluation_report.json
+models/eye_image_parity/

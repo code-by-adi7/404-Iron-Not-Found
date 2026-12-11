@@ -1,6 +1,8 @@
 [
   {
     "id": "cc0_sample_low_2.jpg",
+    "modality": "nail",
+    "source": "nail",
     "label": "CC0 Sample #2 (Low Hb Cohort)",
     "path": "./samples/cc0_sample_low_2.jpg",
     "patient_id": "2",
@@ -26,6 +28,8 @@
   },
   {
     "id": "cc0_sample_normal_1.jpg",
+    "modality": "nail",
+    "source": "nail",
     "label": "CC0 Sample #1 (Normal Hb Cohort)",
     "path": "./samples/cc0_sample_normal_1.jpg",
     "patient_id": "1",

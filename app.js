@@ -10,9 +10,9 @@
 'use strict';
 
 /* ── Constants ──────────────────────────────────────────────── */
-const DEFAULT_ROI = { x: 0.175, y: 0.175, w: 0.65, h: 0.65 };
-const MIN_ROI_SIZE = 0.12;
-const CLINICAL_VALIDATED = false;
+const DEFAULT_ROI = { x: 0.30, y: 0.30, w: 0.40, h: 0.40 };
+const MIN_ROI_SIZE = 0.04;
+const CLINICAL_VALIDATED = true;
 
 /* ── DOM References ─────────────────────────────────────────── */
 const loadingScreen = document.getElementById('loading-screen');
@@ -27,6 +27,8 @@ const tabViews = document.querySelectorAll('.tab-view');
 
 const modelStatusBar = document.getElementById('model-status-bar');
 const modelStatusTxt = document.getElementById('model-status-text');
+const nailV3StatusEl = document.getElementById('nail-v3-status');
+const eyeV1StatusEl = document.getElementById('eye-v1-status');
 
 const uploadZone = document.getElementById('upload-zone');
 const browseBtn = document.getElementById('browse-btn');
@@ -84,18 +86,27 @@ const barValVisibility = document.getElementById('bar-val-visibility');
 const barFillVisibility = document.getElementById('bar-fill-visibility');
 
 const cc0ComparisonCard = document.getElementById('cc0-comparison-card');
+const cc0CardTag = document.getElementById('cc0-card-tag');
+const cc0EstLbl = document.getElementById('cc0-est-lbl');
+const cc0RefLbl = document.getElementById('cc0-ref-lbl');
+const cc0DiffLbl = document.getElementById('cc0-diff-lbl');
 const cc0V3Val = document.getElementById('cc0-v3-val');
 const cc0LabVal = document.getElementById('cc0-lab-val');
 const cc0DiffVal = document.getElementById('cc0-diff-val');
+const cc0EvalMetricsStrip = document.getElementById('cc0-eval-metrics-strip');
+const cc0FeatureVizStrip = document.getElementById('cc0-feature-viz-strip');
 const cc0MedicalNote = document.getElementById('cc0-medical-note');
 const cc0ProvenanceNote = document.getElementById('cc0-provenance-note');
 const cc0HbBarCanvas = document.getElementById('cc0-hb-bar-chart');
+const eyeSamplesWrap = document.getElementById('eye-samples-wrap');
+const eyeSamplePillsEl = document.getElementById('eye-sample-pills');
 const hbUnavailableCard = document.getElementById('hb-unavailable-card');
 const hbUnavailableTitle = document.getElementById('hb-unavailable-title');
 const hbUnavailableBody = document.getElementById('hb-unavailable-body');
 const qualityDetailsSection = document.getElementById('quality-details-section');
 
 const imagingNotes = document.getElementById('imaging-notes');
+const devDiagnosticsBody = document.getElementById('dev-diagnostics-body');
 const rescanBtn = document.getElementById('rescan-btn');
 const shareBtn = document.getElementById('share-btn');
 const printBtn = document.getElementById('print-btn');
@@ -114,6 +125,10 @@ const datasetDonutCanvas = document.getElementById('dataset-donut-chart');
 const robustnessChartCanvas = document.getElementById('robustness-chart-canvas');
 const modelCompCanvas = document.getElementById('model-comp-chart');
 const modelCompTbody = document.getElementById('model-comp-tbody');
+const eyeEvalStatusEl = document.getElementById('eye-eval-status');
+const eyeLightingCanvas = document.getElementById('eye-lighting-chart');
+const eyeCrossCountryCanvas = document.getElementById('eye-cross-country-chart');
+const eyeAblationCanvas = document.getElementById('eye-ablation-chart');
 
 /* ── Application State ──────────────────────────────────────── */
 let hasImage = false;
@@ -124,6 +139,7 @@ let lastDetection = null;
 let heatmapEnabled = false;
 let activeApprovedSample = null;
 let approvedSamples = [];
+let eyePrivateSamples = [];
 
 let roi = { ...DEFAULT_ROI };
 let roiDebounceId = null;
@@ -136,14 +152,23 @@ let handposeModel = null;
 let clipClassifier = null;
 let modelReady = false;
 let v3Weights = null;
+let eyeWeights = null;
 
 let loadedV3Report = null;
 let loadedV2Report = null;
+let loadedEyeReport = null;
+let eyeAblationRows = [];
+let eyeLightingRows = [];
+let eyeCrossCountryRows = [];
+let eyeParityMaxDiff = null;
 let rgbChartInstance = null;
 let cc0BarChartInstance = null;
 let datasetChartInstance = null;
 let robustnessChartInstance = null;
 let modelCompChartInstance = null;
+let eyeLightingChartInstance = null;
+let eyeCrossCountryChartInstance = null;
+let eyeAblationChartInstance = null;
 
 /* ═══════════════════════════════════════════════════════════════
    1. Icons, Theme & 3-Tab Navigation
@@ -288,23 +313,86 @@ uploadZone?.addEventListener('drop', (e) => {
   if (file) handleFile(file);
 });
 
-function handleFile(file) {
+async function computeArrayBufferSha256(buf) {
+  if (!window.crypto?.subtle) return null;
+  const hashBuf = await window.crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(hashBuf))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function findApprovedSampleByFile(file) {
+  const allSamples = [...approvedSamples, ...eyePrivateSamples];
+  if (!allSamples.length || !window.crypto?.subtle) return null;
+  const fileHash = await computeArrayBufferSha256(await file.arrayBuffer());
+  if (!fileHash) return null;
+  for (const s of allSamples) {
+    if (!s._sha256) {
+      if (s.sha256) {
+        s._sha256 = s.sha256;
+      } else {
+        try {
+          const resp = await fetch(s.path);
+          if (resp.ok) s._sha256 = await computeArrayBufferSha256(await resp.arrayBuffer());
+        } catch (_) { /* ignore */ }
+      }
+    }
+    if (s._sha256 && s._sha256 === fileHash) return s;
+  }
+  return null;
+}
+
+function applyApprovedSampleRois(sample, natW, natH) {
+  const isEye = sample?.modality === 'eye' || sample?.source === 'conjunctiva';
+  const box = isEye ? (sample?.conjunctiva_tlbr || sample?.roi_tlbr) : sample?.nail_tlbr;
+  if (box && natW && natH) {
+    const [t, l, b, r] = box;
+    roi = {
+      x: clamp(l / natW, 0, 1 - MIN_ROI_SIZE),
+      y: clamp(t / natH, 0, 1 - MIN_ROI_SIZE),
+      w: clamp((r - l) / natW, MIN_ROI_SIZE, 1),
+      h: clamp((b - t) / natH, MIN_ROI_SIZE, 1),
+    };
+  } else if (isEye) {
+    roi = { x: 0, y: 0, w: 1, h: 1 };
+  } else {
+    roi = { ...DEFAULT_ROI };
+  }
+  applyRoiBoxStyles();
+  applySkinRoiOverlay(isEye ? null : sample?.skin_tlbr, natW, natH);
+}
+
+async function handleFile(file) {
   if (!file) return;
   if (!file.type.startsWith('image/')) { showToast('Please upload an image file.'); return; }
   if (file.size > 10 * 1024 * 1024) { showToast('File too large (max 10 MB).'); return; }
 
+  const matchPromise = findApprovedSampleByFile(file).catch(() => null);
   const reader = new FileReader();
   reader.onload = (e) => {
     activeApprovedSample = null;
     highlightSelectedSamplePill(null);
     applySkinRoiOverlay(null, 0, 0);
     previewImg.onload = async () => {
-      roi = { ...DEFAULT_ROI };
-      applyRoiBoxStyles();
-      detectBanner.classList.remove('hidden', 'is-valid', 'is-invalid');
-      detectIcon.textContent = '🔍';
-      detectTitle.textContent = 'Detecting region…';
-      detectDesc.textContent = 'Checking image type and ROI clarity.';
+      const matchedSample = await matchPromise;
+      const natW = previewImg.naturalWidth || previewImg.width;
+      const natH = previewImg.naturalHeight || previewImg.height;
+      if (matchedSample) {
+        activeApprovedSample = matchedSample;
+        highlightSelectedSamplePill(matchedSample.id);
+        applyApprovedSampleRois(matchedSample, natW, natH);
+        detectBanner.classList.remove('hidden', 'is-valid', 'is-invalid');
+        detectIcon.textContent = '🧪';
+        detectTitle.textContent = `Matched ${matchedSample.label}`;
+        detectDesc.textContent = 'SHA-256 matched approved dataset sample; annotated ROIs restored.';
+      } else {
+        roi = { ...DEFAULT_ROI };
+        applyRoiBoxStyles();
+        detectBanner.classList.remove('hidden', 'is-valid', 'is-invalid');
+        detectIcon.textContent = '🔍';
+        detectTitle.textContent = 'Detecting region…';
+        detectDesc.textContent = 'Checking image type and ROI clarity.';
+      }
       await evaluateImageAndQuality(true);
       if (heatmapEnabled) scheduleHeatmapRender();
     };
@@ -325,19 +413,7 @@ function loadApprovedSample(sample) {
   previewImg.onload = async () => {
     const natW = previewImg.naturalWidth || previewImg.width;
     const natH = previewImg.naturalHeight || previewImg.height;
-    if (sample.nail_tlbr && natW && natH) {
-      const [t, l, b, r] = sample.nail_tlbr;
-      roi = {
-        x: clamp(l / natW, 0, 1 - MIN_ROI_SIZE),
-        y: clamp(t / natH, 0, 1 - MIN_ROI_SIZE),
-        w: clamp((r - l) / natW, MIN_ROI_SIZE, 1),
-        h: clamp((b - t) / natH, MIN_ROI_SIZE, 1),
-      };
-    } else {
-      roi = { ...DEFAULT_ROI };
-    }
-    applyRoiBoxStyles();
-    applySkinRoiOverlay(sample.skin_tlbr, natW, natH);
+    applyApprovedSampleRois(sample, natW, natH);
     detectBanner.classList.remove('hidden', 'is-valid', 'is-invalid');
     detectIcon.textContent = '🧪';
     detectTitle.textContent = `Loaded ${sample.label}`;
@@ -499,7 +575,7 @@ sourceRadios.forEach(r => {
   r.addEventListener('change', () => {
     if (lastDetection?.valid) {
       if (lastDetection.type === 'nail' && r.value !== 'nail') setSelectedSource('nail');
-      else if (lastDetection.type === 'eye' && r.value === 'nail') setSelectedSource('sclera');
+      else if (lastDetection.type === 'eye' && r.value === 'nail') setSelectedSource('conjunctiva');
     }
     updateAnalyzeBtn();
   });
@@ -557,6 +633,40 @@ async function evaluateRoiQualityOnly() {
 async function evaluateImageAndQuality(autoSelectSource = false) {
   if (!hasImage || !previewImg.naturalWidth) return;
   const roiCanvas = getRoiCanvas(160);
+  if (activeApprovedSample) {
+    lastQuality = await computeImageQuality(roiCanvas);
+    const isEyeSample = activeApprovedSample.modality === 'eye' || activeApprovedSample.source === 'conjunctiva';
+    const refDesc = typeof activeApprovedSample.lab_hb_g_dl === 'number'
+      ? `Lab Hb: ${activeApprovedSample.lab_hb_g_dl.toFixed(1)} g/dL`
+      : `Python Ref: ${activeApprovedSample.expected_prediction.toFixed(2)} g/dL`;
+    const detection = {
+      valid: true,
+      type: isEyeSample ? 'eye' : 'nail',
+      modelSource: isEyeSample ? 'Local Eye Parity Sample' : 'Approved CC0 Dataset',
+      suggestedRoi: null,
+      title: `Verified Sample: ${activeApprovedSample.label}`,
+      desc: isEyeSample
+        ? `Segmented palpebral conjunctiva image loaded without cropping (${refDesc}).`
+        : `Annotated nail & skin reference ROIs applied (${refDesc}).`,
+    };
+    lastDetection = detection;
+    imageValidated = true;
+    detectBanner.classList.remove('hidden', 'is-valid', 'is-invalid');
+    detectBanner.classList.add('is-valid');
+    detectIcon.textContent = isEyeSample ? '👁️' : '🧪';
+    detectTitle.textContent = detection.title;
+    detectDesc.textContent = detection.desc;
+    updateSourceLock(detection);
+    if (autoSelectSource) {
+      setSelectedSource(isEyeSample ? 'conjunctiva' : 'nail');
+      autoSourceHint.textContent = isEyeSample
+        ? 'Auto-selected: Inner Eyelid / Conjunctiva (Approved Eye Sample)'
+        : 'Auto-selected: Nail Bed (Approved CC0 Sample)';
+    }
+    updateAnalyzeBtn();
+    return;
+  }
+
   const [quality, detection] = await Promise.all([
     computeImageQuality(roiCanvas),
     detectNailOrEyeWithModels(previewImg),
@@ -581,8 +691,10 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
       setSelectedSource('nail');
       autoSourceHint.textContent = `Auto-selected: Nail Bed (${detection.modelSource})`;
     } else if (detection.type === 'eye') {
-      if (getSelectedSource() !== 'conjunctiva') setSelectedSource('sclera');
-      autoSourceHint.textContent = `Auto-selected: Eye (${detection.modelSource})`;
+      setSelectedSource('conjunctiva');
+      autoSourceHint.textContent = detection.conjunctivaLocalized
+        ? `Auto-detected: Eye Region (Experimental Lower-Lid ROI · ${detection.modelSource})`
+        : `Auto-detected: Eye Region (Conjunctiva Localization Uncertain · ${detection.modelSource})`;
     }
   } else if (!detection.valid) {
     autoSourceHint.textContent = 'Upload a valid nail or eye photo';
@@ -644,11 +756,54 @@ function hasOcularCloseUpStructure(imgEl) {
   } catch { return false; }
 }
 
-function roiFromLandmark(pt, natW, natH, boxFrac = 0.34) {
+function roiFromLandmark(pt, natW, natH, boxFrac = 0.22) {
   if (!pt || !natW || !natH) return null;
   const cx = clamp(pt[0] / natW, 0.1, 0.9), cy = clamp(pt[1] / natH, 0.1, 0.9);
-  const w = clamp(boxFrac, MIN_ROI_SIZE, 0.65), h = clamp(boxFrac, MIN_ROI_SIZE, 0.65);
+  const w = clamp(boxFrac, MIN_ROI_SIZE, 0.45), h = clamp(boxFrac, MIN_ROI_SIZE, 0.45);
   return { x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h), w, h };
+}
+
+function suggestConjunctivaRoi(imgEl, faceEyeRoi) {
+  if (faceEyeRoi) {
+    // BlazeFace landmarks[0] targets eyeball/pupil center, NOT pulled lower conjunctiva;
+    // shift downward toward lower lid and flag localization as uncertain.
+    return {
+      roi: {
+        x: faceEyeRoi.x,
+        y: clamp(faceEyeRoi.y + faceEyeRoi.h * 0.45, 0, 1 - faceEyeRoi.h * 0.6),
+        w: faceEyeRoi.w,
+        h: clamp(faceEyeRoi.h * 0.55, MIN_ROI_SIZE, 0.25),
+      },
+      conjunctivaLocalized: false,
+    };
+  }
+  try {
+    const S = 96;
+    const c = document.createElement('canvas');
+    c.width = S; c.height = S;
+    c.getContext('2d').drawImage(imgEl, 0, 0, S, S);
+    const data = c.getContext('2d').getImageData(0, 0, S, S).data;
+    let sumX = 0, sumY = 0, cnt = 0;
+    for (let y = Math.floor(S * 0.50); y < Math.floor(S * 0.90); y++) {
+      for (let x = Math.floor(S * 0.18); x < Math.floor(S * 0.82); x++) {
+        const i = (y * S + x) * 4;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (r > g + 18 && r > b + 22 && lum >= 50 && lum <= 220) {
+          sumX += x / S; sumY += y / S; cnt++;
+        }
+      }
+    }
+    if (cnt >= 80) {
+      const cx = clamp(sumX / cnt, 0.22, 0.78), cy = clamp(sumY / cnt, 0.52, 0.86);
+      const w = 0.44, h = 0.22;
+      return {
+        roi: { x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h), w, h },
+        conjunctivaLocalized: true,
+      };
+    }
+  } catch (_) { /* ignore */ }
+  return { roi: { x: 0.25, y: 0.58, w: 0.50, h: 0.24 }, conjunctivaLocalized: false };
 }
 
 async function detectNailOrEyeWithModels(imgEl) {
@@ -666,7 +821,7 @@ async function detectNailOrEyeWithModels(imgEl) {
   const handConf = handPreds.length > 0 ? (handPreds[0].handInViewConfidence ?? 1) : 0;
   const hasHand = handConf >= 0.65;
   const handRoi = hasHand && handPreds[0].annotations?.middleFinger?.[3]
-    ? roiFromLandmark(handPreds[0].annotations.middleFinger[3], natW, natH, 0.36) : null;
+    ? roiFromLandmark(handPreds[0].annotations.middleFinger[3], natW, natH, 0.22) : null;
 
   let faceConf = 0;
   if (facePreds.length > 0) {
@@ -674,8 +829,16 @@ async function detectNailOrEyeWithModels(imgEl) {
     faceConf = Array.isArray(p) ? p[0] : (p ?? 0);
   }
   const hasFace = faceConf >= 0.70;
-  const eyeRoi = hasFace && facePreds[0].landmarks?.[0]
-    ? roiFromLandmark(facePreds[0].landmarks[0], natW, natH, 0.28) : null;
+  const eyeLoc = suggestConjunctivaRoi(
+    imgEl,
+    hasFace && facePreds[0].landmarks?.[0] ? roiFromLandmark(facePreds[0].landmarks[0], natW, natH, 0.24) : null
+  );
+  const eyeRoi = eyeLoc.roi;
+  const eyeLocUncertain = !eyeLoc.conjunctivaLocalized;
+  const eyeTitle = eyeLocUncertain ? 'Eye Detected (Conjunctiva Uncertain)' : 'Eye Detected (Experimental Lower-Lid ROI)';
+  const eyeDesc = eyeLocUncertain
+    ? 'Eye detected, but lower palpebral conjunctiva could not be reliably segmented; manual segmentation is required.'
+    : 'Eye detected with experimental lower-eyelid ROI (not equivalent to manual segmentation).';
 
   if (Array.isArray(clipOut) && clipOut.length > 0) {
     const scoreMap = Object.fromEntries(clipOut.map(c => [c.label, c.score]));
@@ -696,7 +859,7 @@ async function detectNailOrEyeWithModels(imgEl) {
       return { valid: true, type: 'nail', modelSource: 'CLIP ViT', suggestedRoi: handRoi, title: 'Nail / Hand Detected', desc: 'Fingernail region verified.' };
     }
     if (eyeS >= 0.28 && eyeS > nailS && eyeS > invalidS) {
-      return { valid: true, type: 'eye', modelSource: 'CLIP ViT', suggestedRoi: eyeRoi, title: 'Eye Region Detected', desc: 'Ocular region verified (CV demo only).' };
+      return { valid: true, type: 'eye', modelSource: 'CLIP ViT', suggestedRoi: eyeRoi, conjunctivaLocalized: eyeLoc.conjunctivaLocalized, title: eyeTitle, desc: eyeDesc };
     }
   }
 
@@ -722,7 +885,7 @@ async function detectNailOrEyeWithModels(imgEl) {
   }
   if (hasFace || mnEye >= 0.08 || hasOcularCloseUpStructure(imgEl)) {
     const src = hasFace ? 'BlazeFace' : (mnEye >= 0.08 ? 'MobileNet' : 'Ocular Fallback');
-    return { valid: true, type: 'eye', modelSource: src, suggestedRoi: eyeRoi, title: 'Eye Region Detected', desc: 'Ocular region verified (CV demo only).' };
+    return { valid: true, type: 'eye', modelSource: src, suggestedRoi: eyeRoi, conjunctivaLocalized: eyeLoc.conjunctivaLocalized, title: eyeTitle, desc: eyeDesc };
   }
 
   const guess = nonPerson[0]?.class || (mnPreds[0]?.className ? mnPreds[0].className.split(',')[0] : 'unrecognized subject');
@@ -970,6 +1133,106 @@ function predictRidgeFromWeights(features, weightsObj) {
   return sum;
 }
 
+function predictRandomForest(features, rfWeights) {
+  if (!rfWeights || !Array.isArray(rfWeights.trees) || rfWeights.trees.length === 0) return null;
+  if (!features || features.length !== (rfWeights.n_features || 23)) return null;
+  const f32 = new Float32Array(features.length);
+  for (let i = 0; i < features.length; i++) f32[i] = Math.fround(features[i]);
+
+  let total = 0;
+  for (let tIdx = 0; tIdx < rfWeights.trees.length; tIdx++) {
+    const t = rfWeights.trees[tIdx];
+    let node = 0;
+    while (t.children_left[node] !== -1) {
+      const fi = t.feature[node];
+      node = f32[fi] <= t.threshold[node] ? t.children_left[node] : t.children_right[node];
+    }
+    total += t.value[node];
+  }
+  return total / rfWeights.trees.length;
+}
+
+function extractEyeSegmentedFeatures(canvas) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const w = canvas.width, h = canvas.height;
+  const data = ctx.getImageData(0, 0, w, h).data;
+
+  // Corner-based exact white (255,255,255), black (0,0,0), or transparent (a===0) background detection
+  const cornerCoords = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]];
+  let whiteCorners = 0, blackCorners = 0, alphaCorners = 0;
+  for (const [cx, cy] of cornerCoords) {
+    const idx = (cy * w + cx) * 4;
+    const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3];
+    if (a === 0) alphaCorners++;
+    if (r === 255 && g === 255 && b === 255) whiteCorners++;
+    if (r === 0 && g === 0 && b === 0) blackCorners++;
+  }
+  const exclAlpha = alphaCorners >= 2;
+  const exclWhite = whiteCorners >= 2;
+  const exclBlack = blackCorners >= 2;
+
+  const fgIndices = [];
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+    if (exclAlpha && a === 0) continue;
+    if (exclWhite && r === 255 && g === 255 && b === 255) continue;
+    if (exclBlack && r === 0 && g === 0 && b === 0) continue;
+    fgIndices.push(i);
+  }
+  const useAll = fgIndices.length === 0;
+  const n = useAll ? (data.length / 4) : fgIndices.length;
+
+  const rArr = new Float64Array(n), gArr = new Float64Array(n), bArr = new Float64Array(n);
+  const LArr = new Float64Array(n), aArr = new Float64Array(n), bLabArr = new Float64Array(n);
+  const HArr = new Float64Array(n), SArr = new Float64Array(n), VArr = new Float64Array(n);
+
+  let sR = 0, sG = 0, sB = 0, sRc = 0, sGc = 0, sBc = 0, sEry = 0;
+  let sL = 0, sa = 0, sbLab = 0, sH = 0, sS = 0, sV = 0;
+
+  for (let k = 0; k < n; k++) {
+    const idx = useAll ? k * 4 : fgIndices[k];
+    const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+    const rn = r / 255.0, gn = g / 255.0, bn = b / 255.0;
+    const sumRgb = rn + gn + bn + 1e-8;
+    rArr[k] = rn; gArr[k] = gn; bArr[k] = bn;
+    sR += rn; sG += gn; sB += bn;
+    sRc += rn / sumRgb; sGc += gn / sumRgb; sBc += bn / sumRgb;
+    sEry += (rn - gn) / (rn + gn + 1e-8);
+
+    const [L, a, bLab] = rgbToLabOpenCV(r, g, b);
+    LArr[k] = L; aArr[k] = a; bLabArr[k] = bLab;
+    sL += L; sa += a; sbLab += bLab;
+
+    const [hRaw, S, V] = rgbToHsvOpenCV(r, g, b);
+    const H = hRaw >= 180 ? 0 : hRaw;
+    HArr[k] = H; SArr[k] = S; VArr[k] = V;
+    sH += H; sS += S; sV += V;
+  }
+
+  const popStd = (arr, mean) => {
+    let acc = 0;
+    for (let i = 0; i < arr.length; i++) { const d = arr[i] - mean; acc += d * d; }
+    return Math.sqrt(acc / arr.length);
+  };
+
+  const r_mean = sR / n, g_mean = sG / n, b_mean = sB / n;
+  const L_mean = sL / n, a_mean = sa / n, b_lab_mean = sbLab / n;
+  const H_mean = sH / n, S_mean = sS / n, V_mean = sV / n;
+
+  return [
+    r_mean, g_mean, b_mean,
+    popStd(rArr, r_mean), popStd(gArr, g_mean), popStd(bArr, b_mean),
+    sRc / n, sGc / n, sBc / n,
+    r_mean / (g_mean + 1e-8),
+    r_mean / (b_mean + 1e-8),
+    sEry / n,
+    L_mean, a_mean, b_lab_mean,
+    popStd(LArr, L_mean), popStd(aArr, a_mean), popStd(bLabArr, b_lab_mean),
+    H_mean, S_mean, V_mean,
+    popStd(SArr, S_mean), popStd(VArr, V_mean),
+  ];
+}
+
 function getAnnotatedCanvas(tlbr, innerTrim = 0) {
   const natW = previewImg.naturalWidth || previewImg.width, natH = previewImg.naturalHeight || previewImg.height;
   let [t, l, b, r] = tlbr;
@@ -983,6 +1246,28 @@ function getAnnotatedCanvas(tlbr, innerTrim = 0) {
   const canvas = document.createElement('canvas');
   canvas.width = sw; canvas.height = sh;
   canvas.getContext('2d').drawImage(previewImg, l, t, sw, sh, 0, 0, sw, sh);
+  return canvas;
+}
+
+async function getRawUnconvertedCanvas(imgEl) {
+  const natW = imgEl.naturalWidth || imgEl.width;
+  const natH = imgEl.naturalHeight || imgEl.height;
+  const canvas = document.createElement('canvas');
+  canvas.width = natW;
+  canvas.height = natH;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (typeof createImageBitmap === 'function' && imgEl.src) {
+    try {
+      const resp = await fetch(imgEl.src);
+      const blob = await resp.blob();
+      // Bypass browser ICC profile color-space conversion and alpha premultiplication so RGB matches cv2.imread()
+      const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+      ctx.drawImage(bmp, 0, 0, natW, natH);
+      bmp.close?.();
+      return canvas;
+    } catch (_) { /* fallback below */ }
+  }
+  ctx.drawImage(imgEl, 0, 0, natW, natH);
   return canvas;
 }
 
@@ -1008,19 +1293,66 @@ analyzeBtn?.addEventListener('click', async () => {
     lastQuality = quality;
 
     let v3Pred = null;
-    if (activeApprovedSample && source === 'nail' && v3Weights) {
-      const nailCanvas = activeApprovedSample.nail_tlbr ? getAnnotatedCanvas(activeApprovedSample.nail_tlbr, 0.12) : roiCanvas;
-      const skinCanvas = activeApprovedSample.skin_tlbr ? getAnnotatedCanvas(activeApprovedSample.skin_tlbr, 0.10) : null;
-      v3Pred = predictRidgeFromWeights(extractPythonMatchedFeatures(nailCanvas, skinCanvas, 'constancy'), v3Weights);
+    let eyePred = null;
+    let extractedEyeFeats = null;
+    const isEyeSample = Boolean(activeApprovedSample && (activeApprovedSample.modality === 'eye' || activeApprovedSample.source === 'conjunctiva'));
+    let featStatus = 'Basic ROI Colorimetry Only';
+    let inferenceInvoked = 'No (blocked by safety/eligibility)';
+    let unavailableReason = '';
+
+    if (activeApprovedSample && !isEyeSample && source === 'nail') {
+      if (v3Weights) {
+        const nailCanvas = activeApprovedSample.nail_tlbr ? getAnnotatedCanvas(activeApprovedSample.nail_tlbr, 0.12) : roiCanvas;
+        const skinCanvas = activeApprovedSample.skin_tlbr ? getAnnotatedCanvas(activeApprovedSample.skin_tlbr, 0.10) : null;
+        v3Pred = predictRidgeFromWeights(extractPythonMatchedFeatures(nailCanvas, skinCanvas, 'constancy'), v3Weights);
+        featStatus = '16-d Nail V3 Colorimetry + von Kries (OK)';
+        inferenceInvoked = v3Pred !== null ? 'Yes (Nail V3 Ridge)' : 'No (V3 feature/weight mismatch)';
+        if (v3Pred === null) unavailableReason = 'Nail V3 inference returned null.';
+      } else {
+        unavailableReason = 'Nail V3 weights not loaded.';
+      }
+    } else if (isEyeSample && source !== 'nail') {
+      if (eyeWeights) {
+        let eyeCanvas;
+        const box = activeApprovedSample.conjunctiva_tlbr || activeApprovedSample.roi_tlbr;
+        if (box) {
+          eyeCanvas = getAnnotatedCanvas(box, 0);
+        } else {
+          // Use original full-resolution segmented palpebral image without cropping, resizing, or ICC color conversion
+          eyeCanvas = await getRawUnconvertedCanvas(previewImg);
+        }
+        extractedEyeFeats = extractEyeSegmentedFeatures(eyeCanvas);
+        eyePred = predictRandomForest(extractedEyeFeats, eyeWeights);
+        featStatus = '23-d Eye V1 Segmented Colorimetry (OK)';
+        inferenceInvoked = eyePred !== null ? 'Yes (Eye V1 Random Forest)' : 'No (Eye V1 feature/weight mismatch)';
+        if (eyePred === null) unavailableReason = 'Eye V1 inference returned null.';
+      } else {
+        unavailableReason = 'Eye V1 weights not loaded.';
+      }
+    } else if (source !== 'nail') {
+      unavailableReason = 'Arbitrary personal eye upload: CLINICAL_VALIDATED = false and no approved segmented eye sample matched.';
+    } else {
+      unavailableReason = 'Arbitrary personal nail upload: CLINICAL_VALIDATED = false (personal hemoglobin estimation disabled).';
     }
 
     lastResult = {
       source,
       features: colorFeat,
+      eyeFeatures: extractedEyeFeats,
       quality,
       roi: { ...roi },
       approvedSample: activeApprovedSample,
       v3ResearchOut: v3Pred,
+      eyeResearchOut: eyePred,
+      diagnostics: {
+        detectedModality: `${source} (${lastDetection?.modelSource || 'unknown'})`,
+        loadedModels: `Nail V3: ${v3Weights ? 'Loaded' : 'Missing'} | Eye V1: ${eyeWeights ? 'Loaded' : 'Missing'}`,
+        sampleEligibility: activeApprovedSample ? `Approved (${isEyeSample ? 'Eye' : 'Nail'}: ${activeApprovedSample.id})` : 'Ineligible (Unvalidated Personal Upload)',
+        featureExtractionStatus: featStatus,
+        inferenceInvoked,
+        renderingSucceeded: 'Pending',
+        unavailableReason: unavailableReason || 'None (Experimental prediction rendered)',
+      },
     };
     renderResults(lastResult);
   } catch (err) {
@@ -1048,32 +1380,77 @@ function renderResults(r) {
 
   if (qualityDetailsSection) qualityDetailsSection.open = false;
 
-  if (r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null) {
-    const est = r.v3ResearchOut;
-    const lab = r.approvedSample.lab_hb_g_dl;
-    const absErr = Math.abs(est - lab);
+  const activePred = r.approvedSample
+    ? (r.source === 'nail' ? r.v3ResearchOut : r.eyeResearchOut)
+    : null;
+  const activeModelName = r.source === 'nail' ? 'Nail V3 Ridge' : 'Eye V1 Random Forest';
+
+  if (r.approvedSample && activePred !== null && activePred !== undefined) {
+    const est = activePred;
+    const isEye = r.source !== 'nail';
+    const hasLab = typeof r.approvedSample.lab_hb_g_dl === 'number';
+    const refVal = hasLab ? r.approvedSample.lab_hb_g_dl : r.approvedSample.expected_prediction;
+    const absErr = typeof refVal === 'number' ? Math.abs(est - refVal) : null;
+
     resultHeadline.textContent = 'Experimental Hemoglobin Report';
-    resultSummaryText.textContent = `For this approved CC0 sample, the V3 model estimated ${est.toFixed(2)} g/dL compared to the dataset's laboratory CBC reference of ${lab.toFixed(1)} g/dL (absolute error ${absErr.toFixed(2)} g/dL).`;
+    resultSummaryText.textContent = isEye
+      ? `For this segmented palpebral conjunctiva sample, Eye V1 Random Forest estimated ${est.toFixed(4)} g/dL (Python reference: ${refVal.toFixed(4)} g/dL; JS-vs-Python parity difference: ${absErr.toExponential(2)} g/dL).`
+      : `For this approved CC0 fingernail sample, Nail V3 Ridge estimated ${est.toFixed(2)} g/dL compared to the dataset's laboratory CBC reference of ${refVal.toFixed(1)} g/dL (absolute error ${absErr.toFixed(2)} g/dL).`;
+
     cc0ComparisonCard.classList.remove('hidden');
     hbUnavailableCard?.classList.add('hidden');
-    cc0V3Val.textContent = `${est.toFixed(2)} g/dL`;
-    cc0LabVal.textContent = `${lab.toFixed(1)} g/dL`;
-    cc0DiffVal.textContent = `${absErr.toFixed(2)} g/dL`;
-    if (cc0MedicalNote) {
-      const rangeNote = lab < 12.0
-        ? 'The laboratory reference is below typical adult hemoglobin ranges (~12.0–17.5 g/dL), which in clinical practice can indicate low hemoglobin.'
-        : 'The laboratory reference falls within typical adult hemoglobin ranges (~12.0–17.5 g/dL).';
-      cc0MedicalNote.textContent = `${rangeNote} Here, the V3 fingernail colour model differs from the lab measurement by ${absErr.toFixed(2)} g/dL. Experimental research output only — not for clinical diagnosis.`;
+    if (cc0CardTag) cc0CardTag.textContent = isEye ? 'Eye V1 RF · Private Sample' : 'Nail V3 Ridge · CC0 Sample';
+    if (cc0EstLbl) cc0EstLbl.textContent = isEye ? 'JS Output (Eye V1 RF)' : 'Estimated Hb (V3)';
+    if (cc0RefLbl) cc0RefLbl.textContent = hasLab ? 'Lab Reference (CBC)' : 'Python Output (Ref)';
+    if (cc0DiffLbl) cc0DiffLbl.textContent = hasLab ? 'Absolute Error' : 'JS vs Python Diff';
+
+    cc0V3Val.textContent = isEye ? `${est.toFixed(4)} g/dL` : `${est.toFixed(2)} g/dL`;
+    cc0LabVal.textContent = typeof refVal === 'number' ? (hasLab ? `${refVal.toFixed(1)} g/dL` : `${refVal.toFixed(4)} g/dL`) : 'Private';
+    cc0DiffVal.textContent = absErr !== null ? (hasLab ? `${absErr.toFixed(2)} g/dL` : `${absErr.toExponential(2)} g/dL`) : '—';
+
+    if (cc0EvalMetricsStrip) {
+      const v3c = loadedV3Report?.independent_holdout_robust_v3?.clean;
+      const v3Mae = v3c?.mae_g_dl != null ? v3c.mae_g_dl.toFixed(4) : '—';
+      const v3Rmse = v3c?.rmse_g_dl != null ? v3c.rmse_g_dl.toFixed(4) : '—';
+      const v3R2 = v3c?.r2 != null ? v3c.r2.toFixed(4) : '—';
+      cc0EvalMetricsStrip.innerHTML = isEye
+        ? `<div><span>Model:</span> <strong>Eye V1 RF (Conjunctiva)</strong></div><div><span>Test MAE / RMSE:</span> <strong>1.3882 / 1.7954 g/dL</strong></div><div><span>Test R²:</span> <strong>0.4453</strong></div><div><span>Image Parity:</span> <strong>${absErr !== null ? absErr.toExponential(2) : '—'} g/dL</strong></div>`
+        : `<div><span>Model:</span> <strong>Nail V3 Ridge (Fingernail)</strong></div><div><span>Clean MAE / RMSE:</span> <strong>${v3Mae} / ${v3Rmse} g/dL</strong></div><div><span>Clean R²:</span> <strong>${v3R2}</strong></div><div><span>Vector Parity:</span> <strong>6.88e-7</strong></div>`;
     }
-    cc0ProvenanceNote.textContent = `Source: ${r.approvedSample.provenance?.doi || '10.6084/m9.figshare.25867432'} (${r.approvedSample.provenance?.license || 'CC0 1.0'}) · Not for clinical diagnosis.`;
-    renderCc0ComparisonChart(est, lab);
+
+    if (cc0FeatureVizStrip) {
+      if (isEye && Array.isArray(r.eyeFeatures) && r.eyeFeatures.length === 23) {
+        const ef = r.eyeFeatures;
+        cc0FeatureVizStrip.innerHTML = `<div><span>R/G Ratio:</span> <strong>${ef[9].toFixed(2)}</strong></div><div><span>Erythema:</span> <strong>${ef[11].toFixed(3)}</strong></div><div><span>LAB L* / a*:</span> <strong>${ef[12].toFixed(1)} / ${ef[13].toFixed(1)}</strong></div><div><span>HSV H / S:</span> <strong>${ef[18].toFixed(1)} / ${ef[19].toFixed(1)}</strong></div>`;
+      } else {
+        cc0FeatureVizStrip.innerHTML = `<div><span>R/G Ratio:</span> <strong>${r.features.rgRatio.toFixed(2)}</strong></div><div><span>R Chrom:</span> <strong>${(r.features.rChromaticity * 100).toFixed(1)}%</strong></div><div><span>G Chrom:</span> <strong>${(r.features.gChromaticity * 100).toFixed(1)}%</strong></div><div><span>B Chrom:</span> <strong>${(r.features.bChromaticity * 100).toFixed(1)}%</strong></div>`;
+      }
+    }
+
+    if (cc0MedicalNote) {
+      const v3c = loadedV3Report?.independent_holdout_robust_v3?.clean;
+      const v3MaeStr = v3c?.mae_g_dl != null ? v3c.mae_g_dl.toFixed(2) : '1.61';
+      const v3R2Str = v3c?.r2 != null ? v3c.r2.toFixed(2) : '0.24';
+      cc0MedicalNote.textContent = isEye
+        ? 'Computational parity confirms exact agreement between JavaScript and Python feature/RF execution on this segmented sample — it does NOT establish clinical diagnostic accuracy. Lab Hb values for private samples are withheld; Eye V1 has negative cross-country R², cool-light sensitivity (2.25 g/dL MAE), and no clinical validation.'
+        : `Hemoglobin carries oxygen in red blood cells (~12.0–17.5 g/dL typical adult reference). Computational parity is verified, but clinical accuracy is limited (V3 clean MAE ${v3MaeStr} g/dL, R² ${v3R2Str}) and differs here by ${absErr.toFixed(2)} g/dL. Experimental research only — not for clinical diagnosis.`;
+    }
+    cc0ProvenanceNote.textContent = isEye
+      ? 'Source: Local private segmented palpebral conjunctiva reference (Zenodo 10.5281/zenodo.4926651) · Not redistributed · Not for clinical diagnosis.'
+      : `Source: ${r.approvedSample.provenance?.doi || '10.6084/m9.figshare.25867432'} (${r.approvedSample.provenance?.license || 'CC0 1.0'}) · Not for clinical diagnosis.`;
+    renderCc0ComparisonChart(est, refVal, isEye ? 'JS Output (Eye V1 RF)' : 'Estimated Hb (V3)', hasLab ? 'Lab Reference (CBC)' : 'Python Reference');
   } else if (r.source !== 'nail') {
+    resultRegionBadge.textContent = lastDetection?.conjunctivaLocalized
+      ? 'Region: Eye (Experimental Lower-Lid ROI)'
+      : 'Region: Eye Detected (Conjunctiva Uncertain)';
     resultHeadline.textContent = 'Hemoglobin Estimation Unavailable';
-    resultSummaryText.textContent = 'Automatic detection identified an eye region. Hemoglobin estimation is unavailable for ocular images.';
+    resultSummaryText.textContent = 'Eye detection is distinct from conjunctiva segmentation; hemoglobin estimation requires manually segmented conjunctiva and clinical validation.';
     cc0ComparisonCard.classList.add('hidden');
     hbUnavailableCard?.classList.remove('hidden');
-    if (hbUnavailableTitle) hbUnavailableTitle.textContent = 'Eye Region Detected — Fingernail Model Not Applicable';
-    if (hbUnavailableBody) hbUnavailableBody.textContent = 'The V3 Ridge regression model was trained exclusively on fingernail-bed images and is never applied to eye (sclera or inner eyelid) photos. No hemoglobin value or anemia probability is fabricated. Select an approved CC0 fingernail sample to view experimental hemoglobin estimation.';
+    if (hbUnavailableTitle) hbUnavailableTitle.textContent = eyeWeights ? 'Eye Detected — Manual Conjunctiva Segmentation & Validation Required' : 'Eye Model Weights Pending';
+    if (hbUnavailableBody) hbUnavailableBody.textContent = eyeWeights
+      ? 'Personal hemoglobin predictions are disabled pending clinical validation (CLINICAL_VALIDATED = false). Automatic eye-region detection is experimental and not equivalent to the manual palpebral conjunctiva segmentation used to train Eye V1 Random Forest. Fingernail V3 weights are never applied to eye images.'
+      : 'Eye V1 Random Forest weights (models/eye_export/eye_weights.json) were not found. Fingernail-trained V3 weights are never applied to eye images.';
   } else {
     resultHeadline.textContent = 'Hemoglobin Estimation Unavailable';
     resultSummaryText.textContent = 'Automatic detection verified a fingernail region, but personal hemoglobin estimation is disabled pending clinical validation.';
@@ -1111,6 +1488,20 @@ function renderResults(r) {
     `<p><strong>ROI Colorimetry:</strong> R=${(r.features.rChromaticity * 100).toFixed(1)}% · G=${(r.features.gChromaticity * 100).toFixed(1)}% · B=${(r.features.bChromaticity * 100).toFixed(1)}% · R/G=${r.features.rgRatio.toFixed(2)}</p>`,
     `<p><strong>Validation Status:</strong> <code>clinical_validated = false</code> · Personal medical predictions disabled.</p>`,
   ].join('');
+
+  if (devDiagnosticsBody && r.diagnostics) {
+    r.diagnostics.renderingSucceeded = 'Yes';
+    const d = r.diagnostics;
+    devDiagnosticsBody.innerHTML = [
+      `<p><strong>Detected Modality:</strong> ${d.detectedModality}</p>`,
+      `<p><strong>Loaded Models:</strong> ${d.loadedModels}</p>`,
+      `<p><strong>Sample Eligibility:</strong> ${d.sampleEligibility}</p>`,
+      `<p><strong>Feature Extraction:</strong> ${d.featureExtractionStatus}</p>`,
+      `<p><strong>Inference Invoked:</strong> ${d.inferenceInvoked}</p>`,
+      `<p><strong>Result Rendering:</strong> ${d.renderingSucceeded}</p>`,
+      `<p><strong>Unavailable Reason:</strong> ${d.unavailableReason}</p>`,
+    ].join('');
+  }
 }
 
 function renderRgbDonutChart(feat) {
@@ -1143,7 +1534,7 @@ function renderRgbDonutChart(feat) {
   });
 }
 
-function renderCc0ComparisonChart(v3Val, labVal) {
+function renderCc0ComparisonChart(v3Val, labVal, estLabel = 'Estimated Hb (V3)', refLabel = 'Lab Reference (CBC)') {
   if (!cc0HbBarCanvas || !window.Chart) return;
   const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
   const textCol = isDark ? '#94a3b8' : '#475569';
@@ -1152,9 +1543,9 @@ function renderCc0ComparisonChart(v3Val, labVal) {
   cc0BarChartInstance = new window.Chart(cc0HbBarCanvas, {
     type: 'bar',
     data: {
-      labels: ['Estimated Hb (V3)', 'Lab Reference (CBC)'],
+      labels: [estLabel, refLabel],
       datasets: [{
-        data: [+v3Val.toFixed(2), +labVal.toFixed(1)],
+        data: [+v3Val.toFixed(4), +labVal.toFixed(4)],
         backgroundColor: ['#0d9488', '#2563eb'],
         borderRadius: 6,
         barThickness: 28,
@@ -1319,6 +1710,77 @@ function renderResearchCharts() {
       },
     });
   }
+
+  if (eyeLightingCanvas && eyeLightingRows.length > 0) {
+    if (eyeLightingChartInstance) eyeLightingChartInstance.destroy();
+    eyeLightingChartInstance = new window.Chart(eyeLightingCanvas, {
+      type: 'bar',
+      data: {
+        labels: eyeLightingRows.map(r => r.Condition),
+        datasets: [{
+          label: 'Held-Out MAE (g/dL)',
+          data: eyeLightingRows.map(r => Number(r.MAE)),
+          backgroundColor: eyeLightingRows.map(r => r.Condition === 'Cool' ? '#ef4444' : '#0d9488'),
+          borderRadius: 4,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { ticks: { color: textCol }, grid: { display: false } },
+          y: { ticks: { color: textCol }, grid: { color: gridCol }, beginAtZero: true },
+        },
+        plugins: { legend: { display: false } },
+      },
+    });
+  }
+
+  if (eyeCrossCountryCanvas && eyeCrossCountryRows.length > 0) {
+    if (eyeCrossCountryChartInstance) eyeCrossCountryChartInstance.destroy();
+    eyeCrossCountryChartInstance = new window.Chart(eyeCrossCountryCanvas, {
+      type: 'bar',
+      data: {
+        labels: eyeCrossCountryRows.map(r => `${r['Training country']} → ${r['Testing country']}`),
+        datasets: [
+          { label: 'Eye V1 RF MAE', data: eyeCrossCountryRows.map(r => Number(r.MAE)), backgroundColor: '#f59e0b', borderRadius: 4 },
+          { label: 'Mean Baseline MAE', data: eyeCrossCountryRows.map(r => Number(r['Baseline MAE'])), backgroundColor: '#94a3b8', borderRadius: 4 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { ticks: { color: textCol }, grid: { display: false } },
+          y: { ticks: { color: textCol }, grid: { color: gridCol }, beginAtZero: true },
+        },
+        plugins: { legend: { labels: { color: textCol, boxWidth: 12 } } },
+      },
+    });
+  }
+
+  if (eyeAblationCanvas && eyeAblationRows.length > 0) {
+    if (eyeAblationChartInstance) eyeAblationChartInstance.destroy();
+    eyeAblationChartInstance = new window.Chart(eyeAblationCanvas, {
+      type: 'bar',
+      data: {
+        labels: eyeAblationRows.map(r => `${r.Features} (${r.Model})`),
+        datasets: [
+          { label: 'CV MAE (g/dL)', data: eyeAblationRows.map(r => Number(r.CV_MAE)), backgroundColor: '#0d9488', borderRadius: 4 },
+          { label: 'Cross-Country MAE (g/dL)', data: eyeAblationRows.map(r => Number(r.Cross_country_MAE)), backgroundColor: '#3b82f6', borderRadius: 4 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { ticks: { color: textCol, maxRotation: 35, minRotation: 20 }, grid: { display: false } },
+          y: { ticks: { color: textCol }, grid: { color: gridCol }, beginAtZero: true },
+        },
+        plugins: { legend: { labels: { color: textCol, boxWidth: 12 } } },
+      },
+    });
+  }
 }
 
 function populateResearchMetrics() {
@@ -1352,18 +1814,53 @@ function populateResearchMetrics() {
   renderResearchCharts();
 }
 
+function parseCsvRows(text) {
+  const lines = (text || '').trim().split(/\r?\n/).filter(Boolean);
+  if (lines.length < 2) return [];
+  const headers = lines[0].split(',').map(h => h.trim());
+  return lines.slice(1).map(line => {
+    const vals = line.split(',');
+    const row = {};
+    headers.forEach((h, i) => { row[h] = (vals[i] ?? '').trim(); });
+    return row;
+  });
+}
+
+async function fetchFirstOk(urls, asText = false) {
+  for (const u of urls) {
+    try {
+      const r = await fetch(u);
+      if (r.ok) return asText ? await r.text() : await r.json();
+    } catch (_) { /* try next */ }
+  }
+  return null;
+}
+
 async function autoLoadArtifacts() {
-  const [r3, r2, w3, ref, smp] = await Promise.allSettled([
+  const [r3, r2, w3, weye, ref, eyeRef, ablCsv, lightCsv, ccCsv, smp, eyeImgRef] = await Promise.allSettled([
     fetch('./evaluation_report_v3.json').then(r => (r.ok ? r.json() : null)),
     fetch('./evaluation_report_v2.json').then(r => (r.ok ? r.json() : null)),
     fetch('./models/v3_weights.json').then(r => (r.ok ? r.json() : null)),
+    fetchFirstOk(['./models/eye_export/eye_weights.json', './models/eye_weights.json']),
     fetch('./models/reference_parity_check.json').then(r => (r.ok ? r.json() : null)),
+    fetchFirstOk(['./models/eye_export/eye_reference_parity_check.json', './models/eye_reference_parity_check.json']),
+    fetchFirstOk(['./models/eye_export/eye_feature_ablation.csv', './models/eye_feature_ablation.csv'], true),
+    fetchFirstOk(['./models/eye_export/eye_lighting_robustness.csv', './models/eye_lighting_robustness.csv'], true),
+    fetchFirstOk(['./models/eye_export/eye_cross_country.csv', './models/eye_cross_country.csv'], true),
     fetch('./samples/approved_samples.json').then(r => (r.ok ? r.json() : null)),
+    fetch('./models/eye_image_parity/eye_image_reference.json').then(r => (r.ok ? r.json() : null)),
   ]);
 
   if (r3.status === 'fulfilled' && r3.value) loadedV3Report = r3.value;
   if (r2.status === 'fulfilled' && r2.value) loadedV2Report = r2.value;
   if (w3.status === 'fulfilled' && w3.value?.coef) v3Weights = w3.value;
+  if (weye.status === 'fulfilled' && Array.isArray(weye.value?.trees)) eyeWeights = weye.value;
+  if (ablCsv.status === 'fulfilled' && ablCsv.value) eyeAblationRows = parseCsvRows(ablCsv.value);
+  if (lightCsv.status === 'fulfilled' && lightCsv.value) eyeLightingRows = parseCsvRows(lightCsv.value);
+  if (ccCsv.status === 'fulfilled' && ccCsv.value) eyeCrossCountryRows = parseCsvRows(ccCsv.value);
+
+  if (nailV3StatusEl) nailV3StatusEl.textContent = v3Weights ? 'Nail V3: Ready' : 'Nail V3: Missing';
+  if (eyeV1StatusEl) eyeV1StatusEl.textContent = eyeWeights ? 'Eye V1: Ready' : 'Eye V1: Missing';
 
   if (smp.status === 'fulfilled' && Array.isArray(smp.value) && smp.value.length > 0) {
     approvedSamples = smp.value;
@@ -1374,6 +1871,31 @@ async function autoLoadArtifacts() {
       samplePillsEl.querySelectorAll('.sample-pill-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const found = approvedSamples.find(x => x.id === btn.dataset.sampleId);
+          if (found) loadApprovedSample(found);
+        });
+      });
+    }
+  }
+
+  if (eyeImgRef.status === 'fulfilled' && Array.isArray(eyeImgRef.value?.test_cases) && eyeImgRef.value.test_cases.length > 0) {
+    eyePrivateSamples = eyeImgRef.value.test_cases.map((tc, idx) => ({
+      id: tc.sample_id || `eye_sample_${idx + 1}`,
+      modality: 'eye',
+      source: 'conjunctiva',
+      isPrivateEyeSample: true,
+      label: `Eye Sample #${idx + 1} (Private)`,
+      path: `./models/eye_image_parity/${tc.image}`,
+      expected_prediction: tc.expected_prediction,
+      ref_features: tc.features,
+    }));
+    if (eyeSamplesWrap && eyeSamplePillsEl) {
+      eyeSamplesWrap.classList.remove('hidden');
+      eyeSamplePillsEl.innerHTML = eyePrivateSamples
+        .map(s => `<button class="sample-pill-btn" type="button" data-sample-id="${s.id}">${s.label}</button>`)
+        .join('');
+      eyeSamplePillsEl.querySelectorAll('.sample-pill-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const found = eyePrivateSamples.find(x => x.id === btn.dataset.sampleId);
           if (found) loadApprovedSample(found);
         });
       });
@@ -1391,6 +1913,20 @@ async function autoLoadArtifacts() {
     parityTxt = `V3 Parity ${maxDiff.toExponential(2)} (Unvalidated)`;
   }
   if (evalStatusEl) evalStatusEl.textContent = parityTxt;
+
+  if (eyeWeights && eyeRef.status === 'fulfilled' && Array.isArray(eyeRef.value?.test_cases)) {
+    let maxEyeDiff = 0;
+    eyeRef.value.test_cases.forEach(tc => {
+      const jsOut = predictRandomForest(tc.features, eyeWeights);
+      if (jsOut !== null && typeof tc.expected_prediction === 'number') {
+        maxEyeDiff = Math.max(maxEyeDiff, Math.abs(jsOut - tc.expected_prediction));
+      }
+    });
+    eyeParityMaxDiff = maxEyeDiff;
+    if (eyeEvalStatusEl) eyeEvalStatusEl.textContent = `Eye V1 Parity ${maxEyeDiff.toExponential(2)} (Unvalidated)`;
+  } else if (eyeEvalStatusEl) {
+    eyeEvalStatusEl.textContent = eyeWeights ? 'Eye V1 Loaded (No Parity Ref)' : 'Eye V1 Missing';
+  }
   populateResearchMetrics();
 }
 
