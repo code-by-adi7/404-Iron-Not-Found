@@ -1,405 +1,445 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description"
-    content="404: Iron Not Found – AI-powered non-invasive anemia screening from nail bed or eye photos using TensorFlow.js." />
-  <title>404: Iron Not Found – AI Anemia Screening</title>
+    content="404: Iron Not Found – Experimental browser-based AI image quality, region detection, and colorimetry research prototype." />
+  <title>404: Iron Not Found – AI Colorimetry &amp; Research</title>
+
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap"
     rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
-  <!-- TensorFlow.js core -->
+
+  <!-- Icons & Charts -->
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+
+  <!-- TensorFlow.js & Vision Models (100% on-device) -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
-  <!-- MobileNet v2 (embeddings & classification) -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js"></script>
-  <!-- COCO-SSD (general object rejection) -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
-  <!-- BlazeFace (eye & face landmark detection) -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/blazeface@0.0.7/dist/blazeface.min.js"></script>
-  <!-- Handpose (hand & finger/nail landmark detection) -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/handpose@0.0.7/dist/handpose.min.js"></script>
 </head>
 
 <body>
 
-  <!-- ── LOADING SCREEN (blocks until all AI models load) ── -->
-  <div class="loading-screen" id="loading-screen" role="dialog" aria-modal="true" aria-labelledby="loading-title">
-    <div class="loading-card">
-      <div class="loading-brand-row">
-        <span class="loading-brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="18" height="18">
-            <path d="M12 2.5C12 2.5 5 10.2 5 14.8a7 7 0 0 0 14 0C19 10.2 12 2.5 12 2.5z" />
-          </svg>
-        </span>
-        <span class="loading-brand-name">404: Iron Not Found</span>
-        <span class="loading-live-tag">INITIALIZING</span>
+  <!-- ── FAST SLEEK SPLASH LOADER ─────────────────────────── -->
+  <div class="loading-screen" id="loading-screen" role="status" aria-live="polite">
+    <div class="loader-shell">
+      <div class="loader-ring">
+        <div class="loader-ring-spin"></div>
+        <i data-lucide="droplet" class="loader-icon"></i>
       </div>
-
-      <h2 class="loading-title" id="loading-title">Starting On-Device AI Engine</h2>
-      <p class="loading-sub" id="loading-model-step">Downloading neural networks to your browser…</p>
-
-      <div class="loading-progress-track">
-        <div class="loading-progress-fill" id="loading-progress-fill"></div>
-      </div>
-      <div class="loading-meta-row">
-        <span>TensorFlow.js WebGL</span>
-        <span class="loading-pct" id="loading-pct">0%</span>
-      </div>
-
-      <div class="loading-checklist" aria-label="Model loading checklist">
-        <div class="loading-check-item" id="chk-mn">○ MobileNet v2 (Color &amp; Texture)</div>
-        <div class="loading-check-item" id="chk-coco">○ COCO-SSD (Object Filter)</div>
-        <div class="loading-check-item" id="chk-face">○ BlazeFace (Eye Detection)</div>
-        <div class="loading-check-item" id="chk-hand">○ Handpose (Nail &amp; Hand)</div>
-      </div>
-
-      <div class="loading-tip-box" id="loading-tip-box">
-        <span class="loading-tip-badge" id="loading-tip-badge">Photo Tip</span>
-        <p class="loading-tip-text" id="loading-tip-text">Take your photo in natural daylight without camera flash for the most accurate color reading.</p>
+      <h2 class="loader-title">404: Iron Not Found</h2>
+      <p class="loader-sub" id="loading-model-step">Starting on-device vision engine…</p>
+      <div class="loader-bar-track">
+        <div class="loader-bar-fill" id="loading-progress-fill"></div>
       </div>
     </div>
   </div>
 
-  <!-- ── HEADER ─────────────────────────────────────────── -->
+  <!-- ── HEADER (3 MAIN NAV ITEMS + THEME TOGGLE) ─────────── -->
   <header class="site-header">
     <div class="header-inner">
-      <div class="logo">
-        <span class="logo-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="20" height="20">
-            <path d="M12 2.5C12 2.5 5 10.2 5 14.8a7 7 0 0 0 14 0C19 10.2 12 2.5 12 2.5z" />
-          </svg>
+      <a href="#home" class="brand" data-nav="home">
+        <span class="brand-mark" aria-hidden="true">
+          <i data-lucide="droplet" width="18" height="18"></i>
         </span>
-        <span class="logo-text">404: Iron Not Found</span>
-        <span class="logo-badge">AI</span>
-      </div>
+        <span class="brand-name">404: Iron Not Found</span>
+        <span class="brand-tag">Research</span>
+      </a>
 
-      <div class="header-actions">
-        <div class="ai-status-pill" id="model-status-bar" data-state="loading">
-          <span class="status-dot" id="model-status-spinner"></span>
-          <span id="model-status-text">Loading AI…</span>
-          <span class="model-mode-pill" id="model-mode-pill">V3 Research</span>
+      <nav class="main-nav" aria-label="Primary navigation">
+        <button class="nav-link is-active" data-tab="home" type="button">Home</button>
+        <button class="nav-link" data-tab="research" type="button">Research</button>
+        <button class="nav-link" data-tab="about" type="button">About</button>
+      </nav>
+
+      <div class="header-right">
+        <div class="engine-status" id="model-status-bar" data-state="loading">
+          <span class="engine-dot" id="model-status-spinner"></span>
+          <span class="engine-text" id="model-status-text">Warming AI…</span>
         </div>
+        <button class="theme-toggle" id="theme-toggle-btn" type="button" aria-label="Toggle dark mode" title="Toggle dark/light theme">
+          <i data-lucide="moon" id="theme-icon-moon" width="17" height="17"></i>
+          <i data-lucide="sun" id="theme-icon-sun" class="hidden" width="17" height="17"></i>
+        </button>
       </div>
     </div>
   </header>
 
-  <!-- ── MAIN APP ───────────────────────────────────────── -->
+  <!-- ── MAIN CONTENT ─────────────────────────────────────── -->
   <main class="app-main">
     <div class="container">
 
-      <!-- Compact Intro -->
-      <section class="intro-bar">
-        <div>
-          <h1 class="intro-title">Non-Invasive Hemoglobin Research Prototype</h1>
-          <p class="intro-sub">Experimental computer vision &amp; colorimetry evaluation. <strong>Personal medical predictions are disabled</strong> pending clinical validation.</p>
+      <!-- ═══════════════════════════════════════════════════
+           VIEW 1: HOME (2-COLUMN FUNCTIONAL APPLICATION)
+           ═══════════════════════════════════════════════════ -->
+      <section class="tab-view" id="view-home" data-view="home">
+        <div class="home-grid">
+
+          <!-- LEFT COLUMN: IMAGE INPUT -->
+          <div class="panel input-panel">
+            <div class="panel-head">
+              <div>
+                <h1 class="panel-title">Image Analysis</h1>
+                <p class="panel-sub">Upload a fingernail or eye photo, or select a verified research sample.</p>
+              </div>
+            </div>
+
+            <!-- Upload Dropzone -->
+            <div class="upload-zone" id="upload-zone" tabindex="0" role="button" aria-label="Upload nail or eye photo">
+              <div class="upload-idle" id="upload-idle">
+                <div class="upload-badge-icon" aria-hidden="true">
+                  <i data-lucide="upload-cloud" width="28" height="28"></i>
+                </div>
+                <p class="upload-title">Drag &amp; drop a photo here</p>
+                <p class="upload-sub">JPG, PNG, or WEBP · Processed 100% locally in your browser</p>
+                <div class="upload-actions">
+                  <button class="btn btn-primary" id="browse-btn" type="button">
+                    <i data-lucide="image" width="16" height="16"></i>
+                    <span>Choose Photo</span>
+                  </button>
+                  <label class="btn btn-outline upload-camera-btn" for="camera-input">
+                    <i data-lucide="camera" width="16" height="16"></i>
+                    <span>Camera</span>
+                  </label>
+                </div>
+              </div>
+
+              <!-- Image Preview & Interactive ROI -->
+              <div class="upload-preview hidden" id="upload-preview">
+                <div class="detect-banner hidden" id="detect-banner" role="status" aria-live="polite">
+                  <span class="detect-icon" id="detect-icon">🔍</span>
+                  <div class="detect-copy">
+                    <strong id="detect-title">Detecting region…</strong>
+                    <p id="detect-desc"></p>
+                  </div>
+                </div>
+
+                <div class="preview-toolbar">
+                  <span class="roi-readout" id="roi-readout">Focus Area: 65% × 65%</span>
+                  <div class="preview-toolbar-actions">
+                    <button class="btn btn-ghost btn-xs" id="reset-roi-btn" type="button" title="Reset focus box">
+                      <i data-lucide="rotate-ccw" width="14" height="14"></i> Reset
+                    </button>
+                    <button class="btn btn-ghost btn-xs" id="heatmap-toggle-btn" type="button" aria-pressed="false" title="Toggle spatial color heatmap">
+                      <i data-lucide="flame" width="14" height="14"></i> Heatmap
+                    </button>
+                    <button class="btn btn-ghost btn-xs btn-danger" id="remove-img-btn" type="button" title="Remove image">
+                      <i data-lucide="x" width="14" height="14"></i> Remove
+                    </button>
+                  </div>
+                </div>
+
+                <div class="preview-stage" id="preview-stage">
+                  <img id="preview-img" src="" alt="Uploaded preview" draggable="false" />
+                  <canvas id="heatmap-canvas" class="heatmap-canvas hidden" aria-hidden="true"></canvas>
+                  <div class="roi-overlay" id="roi-overlay">
+                    <div class="skin-roi-box hidden" id="skin-roi-box" aria-label="Annotated Skin Reference ROI">
+                      <span class="skin-roi-label">SKIN REF</span>
+                    </div>
+                    <div class="roi-box" id="roi-box" tabindex="0" role="region" aria-label="Adjustable Region of Interest">
+                      <span class="roi-label">ROI</span>
+                      <span class="roi-handle roi-handle-nw" data-handle="nw"></span>
+                      <span class="roi-handle roi-handle-ne" data-handle="ne"></span>
+                      <span class="roi-handle roi-handle-sw" data-handle="sw"></span>
+                      <span class="roi-handle roi-handle-se" data-handle="se"></span>
+                    </div>
+                  </div>
+                </div>
+                <p class="roi-hint">Drag or resize the teal box over the nail bed or eye region.</p>
+              </div>
+            </div>
+
+            <!-- Hidden native inputs -->
+            <input type="file" id="file-input" accept="image/*" class="sr-only" />
+            <input type="file" id="camera-input" accept="image/*" capture="environment" class="sr-only" />
+
+            <!-- One-Click Approved Research Samples -->
+            <div class="sample-strip">
+              <span class="sample-strip-label">
+                <i data-lucide="flask-conical" width="14" height="14"></i>
+                Approved CC0 Research Samples:
+              </span>
+              <div class="sample-pills" id="sample-pills">
+                <span class="sample-loading-msg">Loading samples…</span>
+              </div>
+            </div>
+
+            <!-- Region & Capture Context -->
+            <div class="region-selector-wrap">
+              <div class="region-head">
+                <span class="field-label">Detected Region</span>
+                <span class="region-hint" id="auto-source-hint">Auto-detected from photo</span>
+              </div>
+              <div class="source-grid" role="group" aria-label="Image source selection">
+                <label class="source-btn" id="source-nail-label">
+                  <input type="radio" name="source" value="nail" id="source-nail" />
+                  <span class="source-name">Nail Bed</span>
+                </label>
+                <label class="source-btn" id="source-sclera-label">
+                  <input type="radio" name="source" value="sclera" id="source-sclera" />
+                  <span class="source-name">Eye Sclera</span>
+                </label>
+                <label class="source-btn" id="source-conjunctiva-label">
+                  <input type="radio" name="source" value="conjunctiva" id="source-conjunctiva" />
+                  <span class="source-name">Inner Eyelid</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="conditions-row">
+              <div class="field-group">
+                <label class="field-label" for="lighting">Lighting</label>
+                <select class="field-select" id="lighting" name="lighting">
+                  <option value="auto" selected>Auto-Detect</option>
+                  <option value="natural">Natural Daylight</option>
+                  <option value="indoor">Indoor Light</option>
+                  <option value="flash">Camera Flash</option>
+                  <option value="low">Low Light</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="skin-tone">Skin Tone</label>
+                <select class="field-select" id="skin-tone" name="skinTone">
+                  <option value="auto" selected>Auto-Detect</option>
+                  <option value="very-light">Very Light (I–II)</option>
+                  <option value="light">Light (III)</option>
+                  <option value="medium">Medium (IV)</option>
+                  <option value="olive">Olive / Brown (V)</option>
+                  <option value="dark">Dark (VI)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Analyze Button + Animated Progress -->
+            <button class="btn btn-primary btn-analyze" id="analyze-btn" type="button" disabled>
+              <i data-lucide="sparkles" width="17" height="17"></i>
+              <span id="analyze-label">Analyze Image</span>
+              <span class="spinner hidden" id="analyze-spinner" aria-hidden="true"></span>
+            </button>
+            <div class="analysis-progress hidden" id="analysis-progress">
+              <div class="analysis-progress-bar"></div>
+            </div>
+          </div>
+
+          <!-- RIGHT COLUMN: ANALYSIS RESULTS -->
+          <div class="panel results-panel-wrap">
+
+            <!-- Empty State -->
+            <div class="results-empty" id="results-empty">
+              <div class="empty-icon-wrap" aria-hidden="true">
+                <i data-lucide="scan-search" width="32" height="32"></i>
+              </div>
+              <h2>Ready for Analysis</h2>
+              <p>Upload a photo or click an approved CC0 research sample on the left, then press <strong>Analyze Image</strong> to inspect region recognition, colour balance, and image quality.</p>
+              <div class="safety-callout">
+                <i data-lucide="shield-alert" width="16" height="16"></i>
+                <span>Experimental research tool only — personal hemoglobin predictions are disabled.</span>
+              </div>
+            </div>
+
+            <!-- Loading State -->
+            <div class="results-loading hidden" id="results-loading">
+              <div class="skeleton-ring"></div>
+              <div class="skeleton-line w-70"></div>
+              <div class="skeleton-line w-90"></div>
+              <div class="skeleton-line w-55"></div>
+              <p class="loading-caption">Extracting ROI colour &amp; quality telemetry…</p>
+            </div>
+
+            <!-- Populated Results -->
+            <div class="results-content hidden" id="results-section" aria-live="polite">
+              <div class="results-top-row">
+                <div>
+                  <span class="region-pill" id="result-region-badge">Region: —</span>
+                  <h2 class="results-heading" id="result-headline">Analysis Complete</h2>
+                </div>
+                <button class="btn btn-outline btn-xs" id="share-btn" type="button">
+                  <i data-lucide="copy" width="14" height="14"></i> Copy Report
+                </button>
+              </div>
+
+              <!-- Plain-Language Summary -->
+              <div class="summary-card" id="result-summary-box">
+                <p id="result-summary-text"></p>
+              </div>
+
+              <!-- Quality Ring + RGB Donut Chart -->
+              <div class="visual-metrics-grid">
+                <div class="metric-card quality-ring-card">
+                  <span class="mini-card-label">Image Quality Score</span>
+                  <div class="quality-ring-wrap">
+                    <svg class="q-ring-svg" viewBox="0 0 110 110">
+                      <circle class="q-ring-track" cx="55" cy="55" r="46" />
+                      <circle class="q-ring-fill" id="quality-ring-fill" cx="55" cy="55" r="46"
+                        stroke-dasharray="289" stroke-dashoffset="289" />
+                    </svg>
+                    <div class="q-ring-center">
+                      <span class="q-ring-val" id="quality-score-val">--</span>
+                      <span class="q-ring-unit">/ 100</span>
+                    </div>
+                  </div>
+                  <p class="mini-card-note" id="quality-score-desc">Weighted sharpness, brightness &amp; colour neutrality</p>
+                </div>
+
+                <div class="metric-card rgb-chart-card">
+                  <span class="mini-card-label">Normalized RGB Composition</span>
+                  <div class="donut-canvas-wrap">
+                    <canvas id="rgb-donut-chart" aria-label="Normalized RGB composition chart"></canvas>
+                  </div>
+                  <p class="mini-card-note" id="rgb-summary-note">Actual ROI channel proportions</p>
+                </div>
+              </div>
+
+              <!-- Horizontal Measured Bars -->
+              <div class="metric-card bars-card">
+                <span class="mini-card-label">Measured Quality &amp; Visibility Metrics</span>
+                <div class="hbars-list">
+                  <div class="hbar-row">
+                    <div class="hbar-head">
+                      <span>Sharpness</span>
+                      <span class="hbar-val" id="bar-val-sharpness">—</span>
+                    </div>
+                    <div class="hbar-track"><div class="hbar-fill" id="bar-fill-sharpness"></div></div>
+                    <p class="hbar-hint">Edge clarity measured via 2D Laplacian variance.</p>
+                  </div>
+                  <div class="hbar-row">
+                    <div class="hbar-head">
+                      <span>Brightness</span>
+                      <span class="hbar-val" id="bar-val-brightness">—</span>
+                    </div>
+                    <div class="hbar-track"><div class="hbar-fill" id="bar-fill-brightness"></div></div>
+                    <p class="hbar-hint">Perceived luminance centered around balanced daylight exposure.</p>
+                  </div>
+                  <div class="hbar-row">
+                    <div class="hbar-head">
+                      <span>Colour Balance</span>
+                      <span class="hbar-val" id="bar-val-color">—</span>
+                    </div>
+                    <div class="hbar-track"><div class="hbar-fill" id="bar-fill-color"></div></div>
+                    <p class="hbar-hint">Channel neutrality; lower values indicate warm or cool tinting.</p>
+                  </div>
+                  <div class="hbar-row">
+                    <div class="hbar-head">
+                      <span>Region Visibility</span>
+                      <span class="hbar-val" id="bar-val-visibility">—</span>
+                    </div>
+                    <div class="hbar-track"><div class="hbar-fill" id="bar-fill-visibility"></div></div>
+                    <p class="hbar-hint">Portion of the image framed inside the active focus box.</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Approved CC0 Fingernail Research Comparison (ONLY shown for approved CC0 samples) -->
+              <div class="metric-card comparison-card hidden" id="cc0-comparison-card">
+                <div class="comp-card-head">
+                  <span class="mini-card-label">Experimental V3 Model vs. Laboratory Reference</span>
+                  <span class="cc0-tag">CC0 Dataset Sample</span>
+                </div>
+                <div class="comp-bars-grid">
+                  <div class="comp-stat">
+                    <span class="comp-stat-lbl">V3 Experimental Output</span>
+                    <span class="comp-stat-val" id="cc0-v3-val">—</span>
+                  </div>
+                  <div class="comp-stat">
+                    <span class="comp-stat-lbl">Lab Reference (CBC)</span>
+                    <span class="comp-stat-val" id="cc0-lab-val">—</span>
+                  </div>
+                  <div class="comp-stat">
+                    <span class="comp-stat-lbl">Absolute Difference</span>
+                    <span class="comp-stat-val" id="cc0-diff-val">—</span>
+                  </div>
+                </div>
+                <p class="mini-card-note" id="cc0-provenance-note"></p>
+              </div>
+
+              <!-- Expandable Technical Details -->
+              <details class="tech-details">
+                <summary>
+                  <span>Technical Details &amp; Colorimetry</span>
+                  <i data-lucide="chevron-down" width="16" height="16"></i>
+                </summary>
+                <div class="tech-details-body" id="imaging-notes"></div>
+              </details>
+
+              <div class="results-footer-actions">
+                <button class="btn btn-outline btn-sm" id="rescan-btn" type="button">
+                  <i data-lucide="refresh-cw" width="14" height="14"></i> Analyze Another Image
+                </button>
+              </div>
+            </div>
+          </div>
+
         </div>
       </section>
 
-      <!-- Responsive 2-Column Workspace -->
-      <div class="workspace-grid" id="scan">
-
-        <!-- LEFT: Photo Upload, Auto-Detection & ROI -->
-        <section class="card upload-card" aria-label="Image upload and inspection">
-          <div class="card-header">
-            <h2 class="card-title">1. Photo &amp; Auto-Detection</h2>
-            <span class="card-hint">Nail bed or Eye only</span>
-          </div>
-
-          <!-- Upload Dropzone (Idle) -->
-          <div class="upload-zone" id="upload-zone" tabindex="0" role="button" aria-label="Upload nail or eye photo">
-            <div class="upload-idle" id="upload-idle">
-              <div class="upload-icon" aria-hidden="true">
-                <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="6" y="8" width="36" height="32" rx="6" />
-                  <circle cx="17" cy="19" r="3" />
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 34l9-9 7 7 6-6 10 10" />
-                </svg>
-              </div>
-              <p class="upload-title">Drop a research sample photo or browse</p>
-              <p class="upload-sub">Supports JPG, PNG, WEBP · 100% on-device · Research demonstration only</p>
-              <div class="upload-cta-row">
-                <button class="btn btn-primary btn-sm" id="browse-btn" type="button">📁 Choose Photo</button>
-                <label class="btn btn-outline btn-sm upload-camera-btn" for="camera-input">📷 Take Photo</label>
-              </div>
-              <div class="demo-sample-bar">
-                <select class="field-select demo-sample-select" id="approved-sample-select" aria-label="Select approved CC0 research sample">
-                  <option value="">Loading CC0 research samples…</option>
-                </select>
-                <button class="btn btn-secondary btn-sm" id="demo-nail-btn" type="button" disabled>🧪 Load CC0 Sample</button>
-              </div>
-            </div>
-
-            <!-- Preview & ROI Stage -->
-            <div class="upload-preview hidden" id="upload-preview">
-              <!-- AI Detection Result Banner -->
-              <div class="detect-banner hidden" id="detect-banner" role="status" aria-live="polite">
-                <span class="detect-icon" id="detect-icon">🔍</span>
-                <div class="detect-copy">
-                  <strong id="detect-title">Analyzing image type…</strong>
-                  <p id="detect-desc"></p>
-                </div>
-              </div>
-
-              <!-- Preview Controls -->
-              <div class="preview-toolbar">
-                <span class="roi-readout" id="roi-readout">Focus Area: 65% × 65%</span>
-                <div class="preview-toolbar-actions">
-                  <button class="btn btn-outline btn-xs" id="reset-roi-btn" type="button">↺ Reset</button>
-                  <button class="btn btn-outline btn-xs" id="heatmap-toggle-btn" type="button" aria-pressed="false">🔥 Heatmap</button>
-                  <button class="btn btn-outline btn-xs btn-danger-ghost" id="remove-img-btn" type="button">✕ Clear</button>
-                </div>
-              </div>
-
-              <div class="preview-stage" id="preview-stage">
-                <img id="preview-img" src="" alt="Uploaded preview" draggable="false" />
-                <canvas id="heatmap-canvas" class="heatmap-canvas hidden" aria-hidden="true"></canvas>
-                <div class="roi-overlay" id="roi-overlay">
-                  <div class="skin-roi-box hidden" id="skin-roi-box" aria-label="Annotated Skin Reference ROI">
-                    <span class="skin-roi-label">SKIN REF</span>
-                  </div>
-                  <div class="roi-box" id="roi-box" tabindex="0" role="region" aria-label="Adjustable Region of Interest">
-                    <span class="roi-label">ROI</span>
-                    <span class="roi-handle roi-handle-nw" data-handle="nw"></span>
-                    <span class="roi-handle roi-handle-ne" data-handle="ne"></span>
-                    <span class="roi-handle roi-handle-sw" data-handle="sw"></span>
-                    <span class="roi-handle roi-handle-se" data-handle="se"></span>
-                  </div>
-                </div>
-              </div>
-
-              <p class="roi-hint">Drag or resize the box over the nail bed or eye region.</p>
-            </div>
-          </div>
-
-          <input type="file" id="file-input" accept="image/*" class="sr-only" />
-          <input type="file" id="camera-input" accept="image/*" capture="environment" class="sr-only" />
-
-          <!-- Quality Pills -->
-          <div class="quality-bar hidden" id="quality-bar" aria-live="polite">
-            <div class="quality-item" id="quality-blur">
-              <span class="quality-dot"></span>
-              <span class="quality-text">Sharpness: —</span>
-            </div>
-            <div class="quality-item" id="quality-exposure">
-              <span class="quality-dot"></span>
-              <span class="quality-text">Brightness: —</span>
-            </div>
-            <div class="quality-item" id="quality-color">
-              <span class="quality-dot"></span>
-              <span class="quality-text">Color Cast: —</span>
-            </div>
-            <div class="quality-item" id="quality-tissue">
-              <span class="quality-dot"></span>
-              <span class="quality-text">Detection: —</span>
-            </div>
-          </div>
-        </section>
-
-        <!-- RIGHT: Options, Analyze & Results -->
-        <section class="card controls-card" aria-label="Scan options and results">
-          <div class="card-header">
-            <h2 class="card-title">2. Scan Options</h2>
-            <span class="card-hint" id="auto-source-hint">Auto-detected from photo</span>
-          </div>
-
-          <!-- Source Selection -->
-          <div class="field-block">
-            <span class="field-label">Body Region</span>
-            <div class="source-grid" role="group" aria-label="Image source selection">
-              <label class="source-btn" id="source-nail-label">
-                <input type="radio" name="source" value="nail" id="source-nail" />
-                <span class="source-icon" aria-hidden="true">💅</span>
-                <span class="source-name">Nail Bed</span>
-              </label>
-              <label class="source-btn" id="source-sclera-label">
-                <input type="radio" name="source" value="sclera" id="source-sclera" />
-                <span class="source-icon" aria-hidden="true">👁️</span>
-                <span class="source-name">Eye Sclera</span>
-              </label>
-              <label class="source-btn" id="source-conjunctiva-label">
-                <input type="radio" name="source" value="conjunctiva" id="source-conjunctiva" />
-                <span class="source-icon" aria-hidden="true">🔬</span>
-                <span class="source-name">Inner Eyelid</span>
-              </label>
-            </div>
-          </div>
-
-          <!-- Conditions -->
-          <div class="conditions-row">
-            <div class="field-group">
-              <label class="field-label" for="lighting">Lighting</label>
-              <select class="field-select" id="lighting" name="lighting">
-                <option value="auto" selected>✨ Auto-Detect</option>
-                <option value="natural">☀️ Natural Daylight</option>
-                <option value="indoor">💡 Indoor Light</option>
-                <option value="flash">⚡ Camera Flash</option>
-                <option value="low">🌑 Low Light</option>
-              </select>
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="skin-tone">Skin Tone</label>
-              <select class="field-select" id="skin-tone" name="skinTone">
-                <option value="auto" selected>✨ Auto-Detect</option>
-                <option value="very-light">Very Light (I–II)</option>
-                <option value="light">Light (III)</option>
-                <option value="medium">Medium (IV)</option>
-                <option value="olive">Olive / Brown (V)</option>
-                <option value="dark">Dark (VI)</option>
-              </select>
-            </div>
-          </div>
-
-          <!-- Primary Action -->
-          <button class="btn btn-primary btn-full" id="analyze-btn" type="button" disabled>
-            <span id="analyze-label">Inspect ROI (Research Telemetry)</span>
-            <span class="spinner hidden" id="analyze-spinner" aria-hidden="true"></span>
-          </button>
-
-          <!-- Results Panel -->
-          <div class="results-panel hidden" id="results-section" aria-live="polite">
-            <div class="results-divider"></div>
-
-            <div class="hb-display">
-              <div class="hb-ring hidden" id="hb-ring" aria-hidden="true">
-                <svg class="ring-svg" viewBox="0 0 120 120">
-                  <circle class="ring-track" cx="60" cy="60" r="50" />
-                  <circle class="ring-fill" id="ring-fill" cx="60" cy="60" r="50" stroke-dasharray="314"
-                    stroke-dashoffset="314" />
-                </svg>
-                <div class="hb-value-wrap">
-                  <span class="hb-value" id="hb-value">--</span>
-                  <span class="hb-unit">g/dL</span>
-                </div>
-              </div>
-              <div class="hb-meta">
-                <div class="risk-badge" id="risk-badge">🔬 Research Telemetry Only</div>
-                <p class="hb-source-label" id="hb-source-label">Region: —</p>
-                <p class="hb-confidence" id="hb-confidence">Status: Experimental Prototype (Personal Predictions Disabled)</p>
-              </div>
-            </div>
-
-            <!-- User-friendly plain-English summary -->
-            <div class="result-summary-box" id="result-summary-box">
-              <p id="result-summary-text"></p>
-            </div>
-
-            <!-- Severity Scale (hidden until clinically validated) -->
-            <div class="hb-scale hidden" id="hb-scale">
-              <div class="scale-bar" aria-label="Hemoglobin severity scale">
-                <div class="scale-seg seg-severe" title="Severe (&lt;8 g/dL)"></div>
-                <div class="scale-seg seg-moderate" title="Moderate (8–10.9 g/dL)"></div>
-                <div class="scale-seg seg-mild" title="Mild (11–11.9 g/dL)"></div>
-                <div class="scale-seg seg-normal" title="Normal (≥12 g/dL)"></div>
-                <div class="scale-marker" id="scale-marker" aria-hidden="true"></div>
-              </div>
-              <div class="scale-labels" aria-hidden="true">
-                <span>&lt;8</span><span>10</span><span>12</span><span>14+</span>
-              </div>
-            </div>
-
-            <!-- Risk Probabilities (hidden until clinically validated) -->
-            <div class="risk-probs hidden" id="risk-probs">
-              <h3 class="sub-heading">Risk Breakdown</h3>
-              <div class="prob-list">
-                <div class="prob-row">
-                  <span class="prob-name">Normal</span>
-                  <div class="prob-track"><div class="prob-fill prob-normal" id="prob-bar-normal"></div></div>
-                  <span class="prob-pct" id="prob-pct-normal">—</span>
-                </div>
-                <div class="prob-row">
-                  <span class="prob-name">Mild</span>
-                  <div class="prob-track"><div class="prob-fill prob-mild" id="prob-bar-mild"></div></div>
-                  <span class="prob-pct" id="prob-pct-mild">—</span>
-                </div>
-                <div class="prob-row">
-                  <span class="prob-name">Moderate</span>
-                  <div class="prob-track"><div class="prob-fill prob-moderate" id="prob-bar-moderate"></div></div>
-                  <span class="prob-pct" id="prob-pct-moderate">—</span>
-                </div>
-                <div class="prob-row">
-                  <span class="prob-name">Severe</span>
-                  <div class="prob-track"><div class="prob-fill prob-severe" id="prob-bar-severe"></div></div>
-                  <span class="prob-pct" id="prob-pct-severe">—</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- AI Notes -->
-            <div class="imaging-notes" id="imaging-notes"></div>
-
-            <!-- Actions -->
-            <div class="results-actions">
-              <button class="btn btn-outline btn-sm" id="rescan-btn" type="button">🔄 Scan Again</button>
-              <button class="btn btn-secondary btn-sm" id="share-btn" type="button">📋 Copy Report</button>
-            </div>
-
-            <!-- Disclaimer -->
-            <div class="disclaimer" role="note">
-              <span aria-hidden="true">⚠️</span>
-              <span><strong>Research Prototype:</strong> Estimates are not a medical diagnosis. Consult a healthcare professional for a blood test.</span>
-            </div>
-          </div>
-        </section>
-
-      </div><!-- /.workspace-grid -->
-
-      <!-- RESEARCH EVALUATION DASHBOARD -->
-      <section class="research-dashboard" id="research-dashboard" aria-label="Scientific Evaluation Dashboard">
-        <div class="research-header">
+      <!-- ═══════════════════════════════════════════════════
+           VIEW 2: RESEARCH (EVALUATION DASHBOARD & CHARTS)
+           ═══════════════════════════════════════════════════ -->
+      <section class="tab-view hidden" id="view-research" data-view="research">
+        <div class="page-header">
           <div>
-            <h2 class="card-title">Research Evaluation Dashboard (V3 Primary vs V2 Comparison)</h2>
-            <p class="research-sub">
-              Dataset: <code>10.6084/m9.figshare.25867432</code> (CC0) · 250 patients (212 dev / 38 held-out, 0 overlap)
-            </p>
+            <h1 class="page-title">Research Evaluation</h1>
+            <p class="page-sub">Measured performance on held-out patients from Figshare DOI <code>10.6084/m9.figshare.25867432</code> (CC0 Public Domain).</p>
           </div>
-          <div class="research-actions">
-            <span class="research-badge-ok" id="v3-status-tag">Loading V3 Weights…</span>
-            <span class="research-badge-muted" id="v2-status-tag">V2 Inference: Disabled (Metrics Only)</span>
-            <button class="btn btn-outline btn-xs" id="load-eval-btn" type="button">📊 Load Report JSON</button>
-            <input type="file" id="eval-file-input" accept=".json,application/json" class="sr-only" />
+          <span class="status-chip" id="eval-status">Loading reports…</span>
+        </div>
+
+        <!-- Plain-Language Overview -->
+        <div class="panel research-summary-card">
+          <p>
+            <strong>Why V3 focuses on lighting robustness:</strong> In earlier tests, raw colour features achieved higher accuracy under ideal lab lighting (<code>R² = 0.5027</code>) but degraded sharply when brightness or colour temperature changed.
+            The <strong>V3 Robust Ridge</strong> model applies skin-patch colour constancy and training-only illumination augmentation, maintaining steady error (<code>1.60–1.70 g/dL</code> MAE) across dim, bright, warm, cool, and blurred conditions.
+          </p>
+        </div>
+
+        <!-- Charts Grid -->
+        <div class="research-charts-grid">
+          <div class="panel chart-card">
+            <h2 class="mini-card-label">Dataset Patient Split (Zero Overlap)</h2>
+            <div class="chart-box-sm">
+              <canvas id="dataset-donut-chart" aria-label="Dataset split donut chart"></canvas>
+            </div>
+            <p class="mini-card-note" id="dataset-split-note">250 unique patients · 212 development / 38 held-out test</p>
+          </div>
+
+          <div class="panel chart-card">
+            <h2 class="mini-card-label">Lighting &amp; Blur Robustness (Held-Out MAE g/dL)</h2>
+            <div class="chart-box-md">
+              <canvas id="robustness-chart-canvas" aria-label="Lighting robustness comparison chart"></canvas>
+            </div>
+          </div>
+
+          <div class="panel chart-card chart-card-wide">
+            <h2 class="mini-card-label">Model Performance Comparison (Held-Out Clean MAE g/dL)</h2>
+            <div class="chart-box-md">
+              <canvas id="model-comp-chart" aria-label="Model performance comparison chart"></canvas>
+            </div>
           </div>
         </div>
 
-        <div class="research-grid" id="research-metrics-grid">
-          <div class="metric-cell">
-            <span class="metric-label">Evaluation &amp; Parity Status</span>
-            <span class="metric-val" id="eval-status">Loading local reports…</span>
-          </div>
-          <div class="metric-cell">
-            <span class="metric-label">V3 Robust Ridge (Clean)</span>
-            <span class="metric-val" id="eval-mae">—</span>
-          </div>
-          <div class="metric-cell">
-            <span class="metric-label">V3 Robust Ridge (RMSE / R²)</span>
-            <span class="metric-val" id="eval-rmse">—</span>
-          </div>
-          <div class="metric-cell">
-            <span class="metric-label">V2 Raw Ridge (Clean)</span>
-            <span class="metric-val" id="eval-base-mae">—</span>
-          </div>
-          <div class="metric-cell">
-            <span class="metric-label">V2 MobileNet V2 (R² / MAE)</span>
-            <span class="metric-val" id="eval-r2">—</span>
-          </div>
-          <div class="metric-cell">
-            <span class="metric-label">Dataset Split &amp; Audit</span>
-            <span class="metric-val" id="eval-splits">—</span>
-          </div>
-        </div>
-
-        <!-- Lighting Robustness Comparison Graph & Model Table -->
-        <div class="research-charts-row">
-          <div class="chart-panel">
-            <h3 class="sub-heading">Lighting &amp; Blur Robustness (Held-Out Patient MAE g/dL — Lower is Better)</h3>
-            <canvas id="robustness-chart-canvas" width="560" height="240" aria-label="Lighting robustness comparison chart"></canvas>
-          </div>
-          <div class="chart-panel">
-            <h3 class="sub-heading">Held-Out Model Comparison (Patient-Level)</h3>
+        <!-- Expandable Advanced Metrics -->
+        <details class="panel tech-details research-adv-details">
+          <summary>
+            <span>Advanced Metrics (MAE, RMSE, R², Parity &amp; Audit)</span>
+            <i data-lucide="chevron-down" width="16" height="16"></i>
+          </summary>
+          <div class="tech-details-body">
+            <div class="adv-metrics-strip">
+              <div><span>V3 Clean MAE:</span> <strong id="eval-mae">—</strong></div>
+              <div><span>V3 RMSE / R²:</span> <strong id="eval-rmse">—</strong></div>
+              <div><span>V2 Raw Ridge MAE:</span> <strong id="eval-base-mae">—</strong></div>
+              <div><span>V2 MobileNet V2:</span> <strong id="eval-r2">—</strong></div>
+              <div><span>Patient Audit:</span> <strong id="eval-splits">—</strong></div>
+            </div>
             <div class="comp-table-wrap">
               <table class="comp-table" id="model-comp-table">
                 <thead>
@@ -410,31 +450,58 @@
                     <th>R² (Clean)</th>
                   </tr>
                 </thead>
-                <tbody id="model-comp-tbody">
-                  <tr><td colspan="4">Loading evaluation_report_v3.json &amp; evaluation_report_v2.json…</td></tr>
-                </tbody>
+                <tbody id="model-comp-tbody"></tbody>
               </table>
             </div>
+            <p class="parity-note">
+              <strong>Numerical Parity:</strong> Pre-extracted 16-d feature-vector parity matches Python within <code>6.88e-7</code> max difference; full image-to-feature browser preprocessing (canvas decoding + von Kries truncation + OpenCV-matched LAB/HSV) matches Python within <code>3.89e-3</code> to <code>1.07e-2</code> g/dL on CC0 samples.
+            </p>
+          </div>
+        </details>
+      </section>
+
+      <!-- ═══════════════════════════════════════════════════
+           VIEW 3: ABOUT (PROVENANCE, PRIVACY & SAFETY)
+           ═══════════════════════════════════════════════════ -->
+      <section class="tab-view hidden" id="view-about" data-view="about">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">About 404: Iron Not Found</h1>
+            <p class="page-sub">Transparent, on-device computer vision and colorimetry research.</p>
           </div>
         </div>
 
-        <div class="research-limitations" role="note">
-          <strong>Research Limitations &amp; Parity Distinction:</strong> External multi-site clinical validation has <strong>not</strong> been performed (<code>clinical_validated: false</code>).
-          <strong>Feature-vector parity</strong> (`6.88e-7` max diff on pre-extracted 16-d vectors) verifies exact Ridge scaling &amp; dot-product math; <strong>full image-to-feature parity</strong> (`~2.75e-3` g/dL on identical RGB crops) additionally includes browser canvas decoding, von Kries truncation, and OpenCV-matched LAB/HSV rounding.
-          V3 Ridge inference is restricted exclusively to <strong>approved CC0 fingernail dataset samples</strong>; arbitrary uploads and eye images receive non-diagnostic colour/quality telemetry only.
+        <div class="about-grid">
+          <div class="panel about-card">
+            <i data-lucide="cpu" class="about-icon"></i>
+            <h2>On-Device AI Architecture</h2>
+            <p>All image validation (CLIP ViT-B/32, MobileNet v2, Handpose, BlazeFace, COCO-SSD) and colour feature extraction run locally in your browser via TensorFlow.js and Transformers.js. No photos are uploaded to external servers.</p>
+          </div>
+
+          <div class="panel about-card">
+            <i data-lucide="database" class="about-icon"></i>
+            <h2>Dataset &amp; Provenance</h2>
+            <p>Research evaluations and demo samples are sourced from <em>"Dataset of human skin and fingernails images for non-invasive haemoglobin level assessment"</em> (Yakimov et al., <em>Scientific Data</em>), Figshare DOI <code>10.6084/m9.figshare.25867432</code> under the <strong>CC0 1.0 Public Domain</strong> licence.</p>
+          </div>
+
+          <div class="panel about-card">
+            <i data-lucide="shield-check" class="about-icon"></i>
+            <h2>Clinical Safety Policy</h2>
+            <p>This prototype has <strong>not</strong> completed external multi-site clinical validation (<code>clinical_validated: false</code>). Personal hemoglobin predictions, anemia probabilities, and diagnostic advice are disabled. Always consult a healthcare professional for a laboratory blood test (CBC).</p>
+          </div>
         </div>
       </section>
+
     </div>
   </main>
 
-  <!-- ── FOOTER ─────────────────────────────────────────── -->
+  <!-- ── FOOTER ───────────────────────────────────────────── -->
   <footer class="site-footer">
     <div class="container">
-      <p>404: Iron Not Found · 100% On-Device TensorFlow.js · Research &amp; Educational Prototype</p>
+      <span>404: Iron Not Found · Experimental Research Prototype · 100% On-Device</span>
     </div>
   </footer>
 
-  <!-- Toast -->
   <div class="toast hidden" id="toast" role="alert" aria-live="assertive"></div>
 
   <script src="app.js"></script>
