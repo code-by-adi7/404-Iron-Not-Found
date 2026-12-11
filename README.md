@@ -1,6 +1,6 @@
 # 404: Iron Not Found
 
-**Browser-based AI & machine learning research prototype for non-invasive hemoglobin estimation from fingernail images.**
+**Browser-based AI & machine learning research prototype for non-invasive hemoglobin estimation from fingernail and palpebral conjunctiva images.**
 
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES6+-F7DF1E?logo=javascript&logoColor=black) ![Python](https://img.shields.io/badge/Python-ML-3776AB?logo=python&logoColor=white) ![TensorFlow](https://img.shields.io/badge/TensorFlow-Computer%20Vision-FF6F00?logo=tensorflow) ![Status](https://img.shields.io/badge/Status-Research%20Prototype-blue) ![Validation](https://img.shields.io/badge/Clinical%20validation-Not%20established-orange)
 
@@ -62,7 +62,7 @@ The intended final interface places upload, analysis and understandable results 
 |---|---|---|
 | Frontend | HTML5, CSS3, JavaScript | Interface, image preview and application logic |
 | Browser image processing | Canvas API | Pixel extraction and region cropping |
-| Computer vision | CLIP ViT-B/32, Handpose, BlazeFace, COCO-SSD | Pretrained image recognition and detection components |
+| Computer vision | CLIP ViT-B/32, BlazeFace, Handpose, U-Net V1 (TF.js) | Automatic region recognition, landmark hints, and experimental conjunctiva segmentation |
 | Deep feature experiments | MobileNet V2, TensorFlow / Keras | Transfer learning and image embeddings |
 | ML training | Python, scikit-learn, XGBoost | Ridge, SVR, Random Forest and boosted regression comparisons |
 | Data processing | NumPy, pandas, OpenCV | Metadata, colour transformations and feature extraction |
@@ -206,17 +206,40 @@ V1 aggregation is unspecified in its report; V2 and V3 patient-level results sho
 
 All errors are in g/dL. Worst-case MAE across these six conditions decreased by approximately 18.1%, while clean-image error increased. The result is a robustness trade-off, not a universal accuracy improvement.
 
+### Eye Conjunctival & Segmentation Pipelines
+
+- **Eye V1 Random Forest**: Trained on manually segmented palpebral conjunctiva images from the **Eyes Defy Anemia (Kaggle)** dataset (217 patients: 173 development / 44 held-out test, 0 overlap; 100 trees, max depth 5, 23 colorimetry features). Held-out test: **MAE 1.388171 g/dL**, **RMSE 1.795412 g/dL**, **R² 0.445328**. Cross-country generalization yields negative R² (`-0.2031` Italy→India, `-0.3144` India→Italy) and cool-light sensitivity (`2.247154 g/dL` MAE).
+- **U-Net V1 Segmentation**: 26-layer TensorFlow.js U-Net (`487,297` parameters, `256×256×3` RGB letterbox input, `0.5` mask threshold) trained on 83 train / 21 validation / 28 test images. Achieves **Mean Dice 80.13%** (`0.801341`) and **Mean IoU 67.53%** (`0.675253`) on held-out conjunctiva images.
+- **End-to-End Eye Pipeline (U-Net V1 + Eye V1 RF)** on 28 held-out patients (`0` dev overlap):
+
+| Pipeline | Samples | MAE (g/dL) | RMSE (g/dL) | R² |
+|---|---:|---:|---:|---:|
+| Original manual segmentation | 28 | 1.387408 | 1.816958 | 0.445554 |
+| Resized manual segmentation | 28 | 1.337089 | 1.780321 | 0.467688 |
+| Automatic U-Net segmentation | 28 | 1.302572 | 1.765853 | 0.476305 |
+
+### End-to-End Eye Pipeline Simulated Lighting Robustness
+
+| Simulated Condition | Mean Dice | Evaluated | Rejected | MAE (g/dL) | RMSE (g/dL) | R² |
+|---|---:|---:|---:|---:|---:|---:|
+| Original | 0.8013 | 28 | 0 | 1.3026 | 1.7659 | 0.4763 |
+| Dim | 0.6096 | 26 | 2 | 1.6366 | 2.1154 | 0.2194 |
+| Bright | 0.7659 | 28 | 0 | 1.3255 | 1.9181 | 0.3821 |
+| Warm | 0.7561 | 28 | 0 | 1.6077 | 2.1007 | 0.2589 |
+| Cool | 0.6330 | 25 | 3 | 2.2703 | 2.6975 | -0.3205 |
+
+*Note: Cool and dim lighting significantly degrade both U-Net segmentation Dice and hemoglobin MAE (with rejected samples). Simulated lighting tests are not a substitute for real-world clinical validation.*
+
 ## Browser inference and verification
 
 The V3 JSON contains the ordered feature names, preprocessing configuration, scaler means, scaler scales, learned coefficients and intercept. The browser uses the trained parameters rather than random or synthetic outputs.
 
 Reported verification:
 
-- Five pre-extracted reference feature vectors matched Python predictions with maximum absolute difference approximately `6.878e-7`.
-- Two approved CC0 images with nail and skin crops were tested end to end; reported prediction differences were approximately `0.00389` and `0.0107` g/dL.
-- JavaScript syntax checks passed and the reported DOM ID audit found no missing IDs.
-- These are implementation consistency checks, not evidence of clinical accuracy.
-- Full live browser and mobile testing was not completed in the reported automated audit.
+- Five pre-extracted Nail V3 reference vectors matched Python predictions within `6.88e-7`.
+- Five Eye V1 feature vectors and all five full segmented PNG images (decoded via lossless pure-JS `decodePngRgba` matching 3-channel `cv2.imread()`) matched Python RF predictions with `0` difference.
+- U-Net V1 (`487,297` parameters) matched Python parity outputs within `6.33e-8` max (`1.84e-11` mean) in Chrome.
+- Computational parity confirms implementation consistency, **not** clinical accuracy. Personal uploads remain non-diagnostic (`clinical_validated = false`), and private eye parity images (`models/eye_image_parity/`) are excluded via `.gitignore`.
 
 ## Project structure
 

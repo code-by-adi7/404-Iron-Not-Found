@@ -139,6 +139,16 @@ const unetIouVal = document.getElementById('unet-iou-val');
 const unetMinmaxVal = document.getElementById('unet-minmax-val');
 const unetEpochsVal = document.getElementById('unet-epochs-val');
 const unetEmptyVal = document.getElementById('unet-empty-val');
+const e2eEvalStatusEl = document.getElementById('e2e-eval-status');
+const e2eSplitVal = document.getElementById('e2e-split-val');
+const e2eMaeVal = document.getElementById('e2e-mae-val');
+const e2eRmseVal = document.getElementById('e2e-rmse-val');
+const e2eR2Val = document.getElementById('e2e-r2-val');
+const e2eDiceVal = document.getElementById('e2e-dice-val');
+const e2eIouVal = document.getElementById('e2e-iou-val');
+const e2ePipelineCanvas = document.getElementById('e2e-pipeline-chart');
+const e2eLightingMaeCanvas = document.getElementById('e2e-lighting-mae-chart');
+const e2eLightingDiceCanvas = document.getElementById('e2e-lighting-dice-chart');
 
 /* ── Application State ──────────────────────────────────────── */
 let hasImage = false;
@@ -176,9 +186,11 @@ let loadedV3Report = null;
 let loadedV2Report = null;
 let loadedEyeReport = null;
 let loadedSegReport = null;
+let loadedE2eReport = null;
 let eyeAblationRows = [];
 let eyeLightingRows = [];
 let eyeCrossCountryRows = [];
+let e2eLightingRows = [];
 let eyeParityMaxDiff = null;
 let rgbChartInstance = null;
 let cc0BarChartInstance = null;
@@ -188,6 +200,9 @@ let modelCompChartInstance = null;
 let eyeLightingChartInstance = null;
 let eyeCrossCountryChartInstance = null;
 let eyeAblationChartInstance = null;
+let e2ePipelineChartInstance = null;
+let e2eLightingMaeChartInstance = null;
+let e2eLightingDiceChartInstance = null;
 
 /* ═══════════════════════════════════════════════════════════════
    1. Icons, Theme & 3-Tab Navigation
@@ -1964,6 +1979,79 @@ function renderResearchCharts() {
       },
     });
   }
+
+  if (e2ePipelineCanvas && Array.isArray(loadedE2eReport?.results) && loadedE2eReport.results.length > 0) {
+    if (e2ePipelineChartInstance) e2ePipelineChartInstance.destroy();
+    const res = loadedE2eReport.results;
+    e2ePipelineChartInstance = new window.Chart(e2ePipelineCanvas, {
+      type: 'bar',
+      data: {
+        labels: res.map(r => r.Pipeline),
+        datasets: [
+          { label: 'MAE (g/dL)', data: res.map(r => Number(r.MAE)), backgroundColor: '#0d9488', borderRadius: 4 },
+          { label: 'RMSE (g/dL)', data: res.map(r => Number(r.RMSE)), backgroundColor: '#3b82f6', borderRadius: 4 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { ticks: { color: textCol }, grid: { display: false } },
+          y: { ticks: { color: textCol }, grid: { color: gridCol }, beginAtZero: true },
+        },
+        plugins: { legend: { labels: { color: textCol, boxWidth: 12 } } },
+      },
+    });
+  }
+
+  if (e2eLightingMaeCanvas && e2eLightingRows.length > 0) {
+    if (e2eLightingMaeChartInstance) e2eLightingMaeChartInstance.destroy();
+    e2eLightingMaeChartInstance = new window.Chart(e2eLightingMaeCanvas, {
+      type: 'bar',
+      data: {
+        labels: e2eLightingRows.map(r => r.Condition),
+        datasets: [{
+          label: 'End-to-End MAE (g/dL)',
+          data: e2eLightingRows.map(r => Number(r.MAE)),
+          backgroundColor: e2eLightingRows.map(r => r.Condition === 'Cool' ? '#ef4444' : (r.Condition === 'Dim' ? '#f59e0b' : '#0d9488')),
+          borderRadius: 4,
+        }],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { ticks: { color: textCol }, grid: { display: false } },
+          y: { ticks: { color: textCol }, grid: { color: gridCol }, beginAtZero: true },
+        },
+        plugins: { legend: { display: false } },
+      },
+    });
+  }
+
+  if (e2eLightingDiceCanvas && e2eLightingRows.length > 0) {
+    if (e2eLightingDiceChartInstance) e2eLightingDiceChartInstance.destroy();
+    e2eLightingDiceChartInstance = new window.Chart(e2eLightingDiceCanvas, {
+      type: 'bar',
+      data: {
+        labels: e2eLightingRows.map(r => r.Condition),
+        datasets: [
+          { label: 'Mean Dice (%)', data: e2eLightingRows.map(r => +(Number(r.Mean_Dice) * 100).toFixed(2)), backgroundColor: '#2563eb', borderRadius: 4, yAxisID: 'y' },
+          { label: 'Rejected Samples', data: e2eLightingRows.map(r => Number(r.Rejected)), backgroundColor: '#ef4444', borderRadius: 4, yAxisID: 'y1' },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { ticks: { color: textCol }, grid: { display: false } },
+          y: { type: 'linear', position: 'left', min: 0, max: 100, ticks: { color: textCol }, grid: { color: gridCol } },
+          y1: { type: 'linear', position: 'right', min: 0, suggestedMax: 5, ticks: { stepSize: 1, color: textCol }, grid: { display: false } },
+        },
+        plugins: { legend: { labels: { color: textCol, boxWidth: 12 } } },
+      },
+    });
+  }
 }
 
 function populateResearchMetrics() {
@@ -2003,6 +2091,19 @@ function populateResearchMetrics() {
     if (unetMinmaxVal) unetMinmaxVal.textContent = `${Number(s.best_dice).toFixed(4)} / ${Number(s.worst_dice).toFixed(4)}`;
     if (unetEpochsVal) unetEpochsVal.textContent = `${s.epochs_completed} (best ${s.best_epoch})`;
     if (unetEmptyVal) unetEmptyVal.textContent = String(s.empty_predictions);
+  }
+  if (loadedE2eReport) {
+    const e = loadedE2eReport;
+    const autoRes = Array.isArray(e.results) ? e.results.find(x => x.Pipeline === 'Automatic U-Net segmentation') : null;
+    if (e2eSplitVal) e2eSplitVal.textContent = `${e.test_patients} patients (${e.patient_overlap} overlap)`;
+    if (e2eMaeVal) e2eMaeVal.textContent = autoRes ? `${Number(autoRes.MAE).toFixed(6)} g/dL` : '—';
+    if (e2eRmseVal) e2eRmseVal.textContent = autoRes ? `${Number(autoRes.RMSE).toFixed(6)} g/dL` : '—';
+    if (e2eR2Val) e2eR2Val.textContent = autoRes ? Number(autoRes.R2).toFixed(6) : '—';
+    if (e2eDiceVal) e2eDiceVal.textContent = e.mean_dice != null ? `${(Number(e.mean_dice) * 100).toFixed(2)}%` : '—';
+    if (e2eIouVal) e2eIouVal.textContent = e.mean_iou != null ? `${(Number(e.mean_iou) * 100).toFixed(2)}%` : '—';
+    if (e2eEvalStatusEl) e2eEvalStatusEl.textContent = `${e.test_patients} Held-Out · Clinical Validated: ${String(e.clinical_validated)}`;
+  } else if (e2eEvalStatusEl) {
+    e2eEvalStatusEl.textContent = 'End-to-End Report Unavailable';
   }
 }
 
@@ -2209,7 +2310,7 @@ async function fetchFirstOk(urls, asText = false) {
 
 async function autoLoadArtifacts() {
   const tArtStart = performance.now();
-  const [r3, r2, w3, weye, ref, eyeRef, ablCsv, lightCsv, ccCsv, smp, eyeImgRef, segRep, unetW, unetPar] = await Promise.allSettled([
+  const [r3, r2, w3, weye, ref, eyeRef, ablCsv, lightCsv, ccCsv, smp, eyeImgRef, segRep, unetW, unetPar, e2eRep, e2eLight] = await Promise.allSettled([
     fetch('./evaluation_report_v3.json').then(r => (r.ok ? r.json() : null)),
     fetch('./evaluation_report_v2.json').then(r => (r.ok ? r.json() : null)),
     fetch('./models/v3_weights.json').then(r => (r.ok ? r.json() : null)),
@@ -2224,6 +2325,8 @@ async function autoLoadArtifacts() {
     fetchFirstOk(['./models/unet_export/segmentation_report.json', './models/unet/segmentation_report.json']),
     fetchFirstOk(['./models/unet_export/unet_browser_weights.json', './models/unet/unet_browser_weights.json']),
     fetchFirstOk(['./models/unet_export/unet_parity.json', './models/unet/unet_parity.json']),
+    fetchFirstOk(['./models/unet_export/end_to_end_report.json', './models/unet/end_to_end_report.json']),
+    fetchFirstOk(['./models/unet_export/end_to_end_lighting.csv', './models/unet/end_to_end_lighting.csv'], true),
   ]);
 
   if (r3.status === 'fulfilled' && r3.value) loadedV3Report = r3.value;
@@ -2234,6 +2337,8 @@ async function autoLoadArtifacts() {
   if (lightCsv.status === 'fulfilled' && lightCsv.value) eyeLightingRows = parseCsvRows(lightCsv.value);
   if (ccCsv.status === 'fulfilled' && ccCsv.value) eyeCrossCountryRows = parseCsvRows(ccCsv.value);
   if (segRep.status === 'fulfilled' && segRep.value) loadedSegReport = segRep.value;
+  if (e2eRep.status === 'fulfilled' && e2eRep.value) loadedE2eReport = e2eRep.value;
+  if (e2eLight.status === 'fulfilled' && e2eLight.value) e2eLightingRows = parseCsvRows(e2eLight.value);
 
   if (unetW.status === 'fulfilled' && unetW.value?.layers) {
     try {
