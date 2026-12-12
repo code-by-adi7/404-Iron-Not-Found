@@ -62,7 +62,7 @@ The intended final interface places upload, analysis and understandable results 
 |---|---|---|
 | Frontend | HTML5, CSS3, JavaScript | Interface, image preview and application logic |
 | Browser image processing | Canvas API | Pixel extraction and region cropping |
-| Computer vision | CLIP ViT-B/32, BlazeFace, Handpose, U-Net V1 (TF.js) | Automatic region recognition, landmark hints, and experimental conjunctiva segmentation |
+| Computer vision | CLIP ViT-B/32, BlazeFace, Handpose, U-Net V2 / V1 (TF.js) | Automatic region recognition, landmark hints, and experimental conjunctiva segmentation |
 | Deep feature experiments | MobileNet V2, TensorFlow / Keras | Transfer learning and image embeddings |
 | ML training | Python, scikit-learn, XGBoost | Ridge, SVR, Random Forest and boosted regression comparisons |
 | Data processing | NumPy, pandas, OpenCV | Metadata, colour transformations and feature extraction |
@@ -209,7 +209,17 @@ All errors are in g/dL. Worst-case MAE across these six conditions decreased by 
 ### Eye Conjunctival & Segmentation Pipelines
 
 - **Eye V1 Random Forest**: Trained on manually segmented palpebral conjunctiva images from the **Eyes Defy Anemia (Kaggle)** dataset (217 patients: 173 development / 44 held-out test, 0 overlap; 100 trees, max depth 5, 23 colorimetry features). Held-out test: **MAE 1.388171 g/dL**, **RMSE 1.795412 g/dL**, **R² 0.445328**. Cross-country generalization yields negative R² (`-0.2031` Italy→India, `-0.3144` India→Italy) and cool-light sensitivity (`2.247154 g/dL` MAE).
-- **U-Net V1 Segmentation**: 26-layer TensorFlow.js U-Net (`487,297` parameters, `256×256×3` RGB letterbox input, `0.5` mask threshold) trained on 83 train / 21 validation / 28 test images. Achieves **Mean Dice 80.13%** (`0.801341`) and **Mean IoU 67.53%** (`0.675253`) on held-out conjunctiva images.
+- **U-Net V2 & V1 Segmentation**: 26-layer TensorFlow.js U-Net (`487,297` parameters, `256×256×3` RGB letterbox input, `0.5` mask threshold) trained on 83 train / 21 validation / 28 test images from **Eyes Defy Anemia (Kaggle)**. **U-Net V2** (best epoch `35`, preferred in browser with V1 fallback) adds training-only illumination/brightness/colour augmentation, eliminating all empty and small masks across Original, Dim, Bright, Warm, and Cool conditions:
+
+| Condition | V1 Dice | V2 Dice | V1 Empty / Small | V2 Empty / Small |
+|---|---:|---:|---:|---:|
+| Original | 80.13% | 79.05% | 0 / 0 | 0 / 0 |
+| Dim | 60.96% | 79.38% | 2 / 2 | 0 / 0 |
+| Bright | 76.59% | 75.94% | 0 / 0 | 0 / 0 |
+| Warm | 75.61% | 75.23% | 0 / 0 | 0 / 0 |
+| Cool | 63.30% | 75.05% | 1 / 3 | 0 / 0 |
+
+*Note: V2 slightly trades off Original-condition Dice (`79.05%` vs `80.13%`) in exchange for substantially stronger robustness under Dim (`79.38%` vs `60.96%`) and Cool (`75.05%` vs `63.30%`) lighting. Uncropped out-of-distribution personal eye photos still remain experimental and non-diagnostic (`clinical_validated = false`).*
 - **End-to-End Eye Pipeline (U-Net V1 + Eye V1 RF)** on 28 held-out patients (`0` dev overlap):
 
 | Pipeline | Samples | MAE (g/dL) | RMSE (g/dL) | R² |

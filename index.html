@@ -66,7 +66,7 @@
         </div>
         <span class="status-chip" id="nail-v3-status" title="Nail V3 Ridge weights status">Nail V3: Loading…</span>
         <span class="status-chip" id="eye-v1-status" title="Eye V1 Random Forest weights status">Eye V1: Loading…</span>
-        <span class="status-chip" id="unet-v1-status" title="U-Net V1 segmentation weights status">U-Net V1: Loading…</span>
+        <span class="status-chip" id="unet-v1-status" title="U-Net segmentation weights status">U-Net: Loading…</span>
         <button class="theme-toggle" id="theme-toggle-btn" type="button" aria-label="Toggle dark mode"
           title="Toggle dark/light theme">
           <i data-lucide="moon" id="theme-icon-moon" width="17" height="17"></i>
@@ -145,14 +145,22 @@
                 </div>
 
                 <div class="preview-toolbar">
-                  <span class="roi-readout" id="roi-readout">Focus Area: 65% × 65%</span>
+                  <span class="roi-readout" id="roi-readout">Focus Area: 40% × 40%</span>
                   <div class="preview-toolbar-actions">
+                    <button class="btn btn-ghost btn-xs" id="manual-roi-btn" type="button" aria-pressed="false"
+                      title="Switch between Auto ROI and Manual ROI">
+                      <i data-lucide="square-dashed-mouse-pointer" width="14" height="14"></i> <span id="manual-roi-label">Manual ROI</span>
+                    </button>
                     <button class="btn btn-ghost btn-xs" id="reset-roi-btn" type="button" title="Reset focus box">
                       <i data-lucide="rotate-ccw" width="14" height="14"></i> Reset
                     </button>
-                    <button class="btn btn-ghost btn-xs hidden" id="seg-mask-toggle-btn" type="button" aria-pressed="true"
-                      title="Toggle experimental U-Net conjunctiva mask overlay">
+                    <button class="btn btn-ghost btn-xs hidden" id="seg-mask-toggle-btn" type="button"
+                      aria-pressed="true" title="Toggle experimental U-Net binary conjunctiva mask">
                       <i data-lucide="layers" width="14" height="14"></i> Mask (Exp.)
+                    </button>
+                    <button class="btn btn-ghost btn-xs hidden" id="prob-map-toggle-btn" type="button"
+                      aria-pressed="false" title="Toggle raw U-Net sigmoid probability map">
+                      <i data-lucide="activity" width="14" height="14"></i> Prob Map (Exp.)
                     </button>
                     <button class="btn btn-ghost btn-xs" id="heatmap-toggle-btn" type="button" aria-pressed="false"
                       title="Toggle spatial color heatmap">
@@ -169,13 +177,14 @@
                   <img id="preview-img" src="" alt="Uploaded preview" draggable="false" />
                   <canvas id="heatmap-canvas" class="heatmap-canvas hidden" aria-hidden="true"></canvas>
                   <canvas id="seg-mask-canvas" class="heatmap-canvas hidden" aria-hidden="true"></canvas>
+                  <canvas id="prob-map-canvas" class="heatmap-canvas hidden" aria-hidden="true"></canvas>
                   <div class="roi-overlay" id="roi-overlay">
                     <div class="skin-roi-box hidden" id="skin-roi-box" aria-label="Annotated Skin Reference ROI">
                       <span class="skin-roi-label">SKIN REF</span>
                     </div>
                     <div class="roi-box" id="roi-box" tabindex="0" role="region"
                       aria-label="Adjustable Region of Interest">
-                      <span class="roi-label">ROI</span>
+                      <span class="roi-label" id="roi-box-label">ROI</span>
                       <span class="roi-handle roi-handle-nw" data-handle="nw"></span>
                       <span class="roi-handle roi-handle-ne" data-handle="ne"></span>
                       <span class="roi-handle roi-handle-sw" data-handle="sw"></span>
@@ -431,7 +440,8 @@
           <div>
             <h1 class="page-title">Research Evaluation</h1>
             <p class="page-sub">Measured performance on held-out patients from Figshare DOI
-              <code>10.6084/m9.figshare.25867432</code> (CC0 Public Domain).</p>
+              <code>10.6084/m9.figshare.25867432</code> (CC0 Public Domain).
+            </p>
           </div>
           <span class="status-chip" id="eval-status">Loading reports…</span>
         </div>
@@ -513,8 +523,10 @@
         <!-- Eye V1 Random Forest Evaluation Subsection -->
         <div class="page-header" style="margin-top: 1.5rem;">
           <div>
-            <h2 class="page-title" style="font-size: 1.25rem;">Eye V1 Random Forest Evaluation (Palpebral Conjunctiva)</h2>
-            <p class="page-sub">217 patients · 173 development / 44 held-out test · 0 patient overlap · 100 trees · max depth 5 · 23 features</p>
+            <h2 class="page-title" style="font-size: 1.25rem;">Eye V1 Random Forest Evaluation (Palpebral Conjunctiva)
+            </h2>
+            <p class="page-sub">217 patients · 173 development / 44 held-out test · 0 patient overlap · 100 trees · max
+              depth 5 · 23 features</p>
           </div>
           <span class="status-chip" id="eye-eval-status">Checking Eye V1 parity…</span>
         </div>
@@ -559,11 +571,13 @@
           </div>
         </div>
 
-        <!-- U-Net V1 Conjunctiva Segmentation Evaluation Subsection -->
+        <!-- U-Net V2 & V1 Conjunctiva Segmentation Evaluation Subsection -->
         <div class="page-header" style="margin-top: 1.5rem;">
           <div>
-            <h2 class="page-title" style="font-size: 1.25rem;">U-Net V1 Conjunctiva Segmentation (Experimental)</h2>
-            <p class="page-sub" id="unet-sub-desc">Trained on Eyes Defy Anemia (Kaggle) · 487,297 params · 256×256 RGB letterbox · threshold 0.5</p>
+            <h2 class="page-title" style="font-size: 1.25rem;">U-Net V2 &amp; V1 Conjunctiva Segmentation (Experimental)
+            </h2>
+            <p class="page-sub" id="unet-sub-desc">Trained on Eyes Defy Anemia (Kaggle) · 487,297 params · 256×256 RGB
+              letterbox · V2 illumination-augmented</p>
           </div>
           <span class="status-chip" id="unet-eval-status">Checking U-Net parity…</span>
         </div>
@@ -571,25 +585,37 @@
         <div class="panel research-summary-card">
           <div class="adv-metrics-strip" id="unet-metrics-strip" style="margin-bottom: 0.75rem;">
             <div><span>Dataset Split:</span> <strong id="unet-split-val">—</strong></div>
-            <div><span>Mean Dice:</span> <strong id="unet-dice-val">—</strong></div>
-            <div><span>Mean IoU:</span> <strong id="unet-iou-val">—</strong></div>
-            <div><span>Best / Worst Dice:</span> <strong id="unet-minmax-val">—</strong></div>
-            <div><span>Epochs (Best):</span> <strong id="unet-epochs-val">—</strong></div>
-            <div><span>Empty Preds:</span> <strong id="unet-empty-val">—</strong></div>
+            <div><span>V2 Original Dice / IoU:</span> <strong id="unet-dice-val">—</strong></div>
+            <div><span>V2 Dim Dice / IoU:</span> <strong id="unet-iou-val">—</strong></div>
+            <div><span>V2 Cool Dice / IoU:</span> <strong id="unet-minmax-val">—</strong></div>
+            <div><span>V2 Best Epoch:</span> <strong id="unet-epochs-val">—</strong></div>
+            <div><span>V2 Empty / Small Masks:</span> <strong id="unet-empty-val">—</strong></div>
           </div>
           <p>
-            <strong>Experimental Segmentation Scope:</strong> U-Net V1 generates translucent experimental conjunctiva
-            masks for visual localization only. Predicted masks are <strong>not</strong> verified anatomical annotations
-            and do <strong>not</strong> enable personal hemoglobin predictions or anemia classifications on uploaded eye
-            photos (<code>clinical_validated = false</code>).
+            <strong>Experimental Segmentation Scope:</strong> U-Net V2 eliminates all empty and small masks across
+            Original, Dim, Bright, Warm, and Cool conditions (loaded from <code>segmentation_report_v2.json</code>
+            &amp; <code>unet_v2_comparison.csv</code>). Predicted masks are <strong>not</strong> verified anatomical
+            annotations and do <strong>not</strong> enable personal hemoglobin predictions or anemia classifications
+            (<code>clinical_validated = false</code>).
           </p>
+        </div>
+
+        <div class="research-charts-grid" style="margin-top: 1rem;">
+          <div class="panel chart-card chart-card-wide">
+            <h2 class="mini-card-label">U-Net V1 vs V2 Lighting Robustness Comparison (Held-Out Dice %)</h2>
+            <div class="chart-box-md">
+              <canvas id="unet-v1-v2-chart" aria-label="U-Net V1 vs V2 lighting robustness comparison chart"></canvas>
+            </div>
+          </div>
         </div>
 
         <!-- End-to-End Eye Pipeline Evaluation Subsection -->
         <div class="page-header" style="margin-top: 1.5rem;">
           <div>
-            <h2 class="page-title" style="font-size: 1.25rem;">End-to-End Eye Pipeline Evaluation (U-Net V1 + Eye V1 RF)</h2>
-            <p class="page-sub" id="e2e-sub-desc">Held-out test evaluation loaded dynamically from end_to_end_report.json &amp; end_to_end_lighting.csv</p>
+            <h2 class="page-title" style="font-size: 1.25rem;">End-to-End Eye Pipeline Evaluation (U-Net V1 + Eye V1 RF)
+            </h2>
+            <p class="page-sub" id="e2e-sub-desc">Held-out test evaluation loaded dynamically from
+              end_to_end_report.json &amp; end_to_end_lighting.csv</p>
           </div>
           <span class="status-chip" id="e2e-eval-status">Loading End-to-End report…</span>
         </div>
@@ -629,7 +655,8 @@
           <div class="panel chart-card">
             <h2 class="mini-card-label">End-to-End Segmentation Dice &amp; Rejected Samples</h2>
             <div class="chart-box-md">
-              <canvas id="e2e-lighting-dice-chart" aria-label="End-to-end segmentation Dice and rejected samples chart"></canvas>
+              <canvas id="e2e-lighting-dice-chart"
+                aria-label="End-to-end segmentation Dice and rejected samples chart"></canvas>
             </div>
           </div>
         </div>

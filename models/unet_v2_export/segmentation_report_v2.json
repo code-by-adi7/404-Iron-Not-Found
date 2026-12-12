@@ -1,0 +1,93 @@
+{
+  "model": "U-Net V2",
+  "parameters": 487297,
+  "training_images": 83,
+  "validation_images": 21,
+  "test_images": 28,
+  "best_epoch": 35,
+  "augmentation": true,
+  "clinical_validated": false,
+  "external_validation": false,
+  "results": [
+    {
+      "Condition": "Original",
+      "Model": "V1",
+      "Dice": 0.8013414740562439,
+      "IoU": 0.6752533316612244,
+      "Empty_Masks": 0,
+      "Small_Masks": 0
+    },
+    {
+      "Condition": "Original",
+      "Model": "V2",
+      "Dice": 0.7904936075210571,
+      "IoU": 0.6603531241416931,
+      "Empty_Masks": 0,
+      "Small_Masks": 0
+    },
+    {
+      "Condition": "Dim",
+      "Model": "V1",
+      "Dice": 0.6095598340034485,
+      "IoU": 0.48441800475120544,
+      "Empty_Masks": 2,
+      "Small_Masks": 2
+    },
+    {
+      "Condition": "Dim",
+      "Model": "V2",
+      "Dice": 0.7937769889831543,
+      "IoU": 0.6695497632026672,
+      "Empty_Masks": 0,
+      "Small_Masks": 0
+    },
+    {
+      "Condition": "Bright",
+      "Model": "V1",
+      "Dice": 0.7658532857894897,
+      "IoU": 0.628430187702179,
+      "Empty_Masks": 0,
+      "Small_Masks": 0
+    },
+    {
+      "Condition": "Bright",
+      "Model": "V2",
+      "Dice": 0.7594296336174011,
+      "IoU": 0.6223425269126892,
+      "Empty_Masks": 0,
+      "Small_Masks": 0
+    },
+    {
+      "Condition": "Warm",
+      "Model": "V1",
+      "Dice": 0.7561297416687012,
+      "IoU": 0.6149582266807556,
+      "Empty_Masks": 0,
+      "Small_Masks": 0
+    },
+    {
+      "Condition": "Warm",
+      "Model": "V2",
+      "Dice": 0.7522558569908142,
+      "IoU": 0.6110696196556091,
+      "Empty_Masks": 0,
+      "Small_Masks": 0
+    },
+    {
+      "Condition": "Cool",
+      "Model": "V1",
+      "Dice": 0.633014976978302,
+      "IoU": 0.4970364570617676,
+      "Empty_Masks": 1,
+      "Small_Masks": 3
+    },
+    {
+      "Condition": "Cool",
+      "Model": "V2",
+      "Dice": 0.7505069971084595,
+      "IoU": 0.6144583821296692,
+      "Empty_Masks": 0,
+      "Small_Masks": 0
+    }
+  ]
+}

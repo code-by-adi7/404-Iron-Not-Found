@@ -41,12 +41,17 @@ const previewStage = document.getElementById('preview-stage');
 const previewImg = document.getElementById('preview-img');
 const heatmapCanvas = document.getElementById('heatmap-canvas');
 const segMaskCanvas = document.getElementById('seg-mask-canvas');
+const probMapCanvas = document.getElementById('prob-map-canvas');
 const roiBox = document.getElementById('roi-box');
+const roiBoxLabel = document.getElementById('roi-box-label');
 const skinRoiBox = document.getElementById('skin-roi-box');
 const roiReadout = document.getElementById('roi-readout');
+const manualRoiBtn = document.getElementById('manual-roi-btn');
+const manualRoiLabel = document.getElementById('manual-roi-label');
 const resetRoiBtn = document.getElementById('reset-roi-btn');
 const heatmapToggleBtn = document.getElementById('heatmap-toggle-btn');
 const segMaskToggleBtn = document.getElementById('seg-mask-toggle-btn');
+const probMapToggleBtn = document.getElementById('prob-map-toggle-btn');
 const removeImgBtn = document.getElementById('remove-img-btn');
 const samplePillsEl = document.getElementById('sample-pills');
 
@@ -57,8 +62,6 @@ const detectDesc = document.getElementById('detect-desc');
 const autoSourceHint = document.getElementById('auto-source-hint');
 
 const sourceRadios = document.querySelectorAll('input[name="source"]');
-const lightingSelect = document.getElementById('lighting');
-const skinToneSelect = document.getElementById('skin-tone');
 const analyzeBtn = document.getElementById('analyze-btn');
 const analyzeLabel = document.getElementById('analyze-label');
 const analyzeSpinner = document.getElementById('analyze-spinner');
@@ -149,6 +152,7 @@ const e2eIouVal = document.getElementById('e2e-iou-val');
 const e2ePipelineCanvas = document.getElementById('e2e-pipeline-chart');
 const e2eLightingMaeCanvas = document.getElementById('e2e-lighting-mae-chart');
 const e2eLightingDiceCanvas = document.getElementById('e2e-lighting-dice-chart');
+const unetV1V2Canvas = document.getElementById('unet-v1-v2-chart');
 
 /* ── Application State ──────────────────────────────────────── */
 let hasImage = false;
@@ -162,6 +166,8 @@ let approvedSamples = [];
 let eyePrivateSamples = [];
 
 let roi = { ...DEFAULT_ROI };
+let autoSavedRoi = null;
+let isManualRoi = false;
 let roiDebounceId = null;
 let heatmapRafId = null;
 
@@ -179,18 +185,22 @@ const initTimings = (window.__iron404InitTimings = {});
 let v3Weights = null;
 let eyeWeights = null;
 let unetModel = null;
+let activeUnetVersion = null;
 let segMaskEnabled = true;
+let probMapEnabled = false;
 let lastSegMaskData = null;
 
 let loadedV3Report = null;
 let loadedV2Report = null;
 let loadedEyeReport = null;
 let loadedSegReport = null;
+let loadedSegReportV2 = null;
 let loadedE2eReport = null;
 let eyeAblationRows = [];
 let eyeLightingRows = [];
 let eyeCrossCountryRows = [];
 let e2eLightingRows = [];
+let unetComparisonRows = [];
 let eyeParityMaxDiff = null;
 let rgbChartInstance = null;
 let cc0BarChartInstance = null;
@@ -203,6 +213,7 @@ let eyeAblationChartInstance = null;
 let e2ePipelineChartInstance = null;
 let e2eLightingMaeChartInstance = null;
 let e2eLightingDiceChartInstance = null;
+let unetV1V2ChartInstance = null;
 
 /* ═══════════════════════════════════════════════════════════════
    1. Icons, Theme & 3-Tab Navigation
@@ -466,6 +477,8 @@ async function handleFile(file) {
   const reader = new FileReader();
   reader.onload = (e) => {
     clearSegMaskOverlay();
+    isManualRoi = false;
+    autoSavedRoi = null;
     activeApprovedSample = null;
     highlightSelectedSamplePill(null);
     applySkinRoiOverlay(null, 0, 0);
@@ -505,6 +518,8 @@ async function handleFile(file) {
 
 function loadApprovedSample(sample) {
   clearSegMaskOverlay();
+  isManualRoi = false;
+  autoSavedRoi = null;
   activeApprovedSample = sample;
   highlightSelectedSamplePill(sample.id);
   previewImg.onload = async () => {
@@ -561,6 +576,13 @@ function clearCurrentImage() {
   heatmapCanvas.classList.add('hidden');
   heatmapEnabled = false;
   heatmapToggleBtn.setAttribute('aria-pressed', 'false');
+  if (heatmapToggleBtn) heatmapToggleBtn.disabled = false;
+  isManualRoi = false;
+  autoSavedRoi = null;
+  if (manualRoiBtn) manualRoiBtn.setAttribute('aria-pressed', 'false');
+  if (manualRoiLabel) manualRoiLabel.textContent = 'Manual ROI';
+  if (roiBoxLabel) roiBoxLabel.textContent = 'ROI';
+  roiReadout?.classList.remove('hidden');
   clearSegMaskOverlay();
   hasImage = false;
   imageValidated = false;
@@ -618,10 +640,54 @@ roiBox?.addEventListener('pointermove', (e) => {
   if (heatmapEnabled) scheduleHeatmapRender();
 });
 
+function setRoiMode(manual) {
+  isManualRoi = Boolean(manual);
+  if (manualRoiBtn) manualRoiBtn.setAttribute('aria-pressed', String(isManualRoi));
+  if (manualRoiLabel) manualRoiLabel.textContent = isManualRoi ? 'Auto ROI' : 'Manual ROI';
+  if (isManualRoi) {
+    roiBox?.classList.remove('hidden');
+    if (roiBoxLabel) roiBoxLabel.textContent = 'MANUAL ROI';
+    if (heatmapToggleBtn) heatmapToggleBtn.disabled = false;
+    applyRoiBoxStyles();
+    evaluateRoiQualityOnly();
+  } else {
+    if (lastDetection?.type === 'eye' && !activeApprovedSample) {
+      roiBox?.classList.add('hidden');
+      if (!lastSegMaskData?.reliable) {
+        heatmapEnabled = false;
+        heatmapCanvas?.classList.add('hidden');
+        heatmapToggleBtn?.setAttribute('aria-pressed', 'false');
+        if (heatmapToggleBtn) heatmapToggleBtn.disabled = true;
+      }
+      applyRoiBoxStyles();
+    } else {
+      roi = autoSavedRoi ? { ...autoSavedRoi } : { ...DEFAULT_ROI };
+      roiBox?.classList.remove('hidden');
+      if (roiBoxLabel) roiBoxLabel.textContent = activeApprovedSample ? 'ROI' : 'AUTO ROI';
+      applyRoiBoxStyles();
+      evaluateRoiQualityOnly();
+    }
+  }
+  if (heatmapEnabled) scheduleHeatmapRender();
+}
+
+manualRoiBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!hasImage) return;
+  setRoiMode(!isManualRoi);
+});
+
 function endRoiDrag(e) {
   if (!roiDragState) return;
   try { roiBox.releasePointerCapture(e.pointerId); } catch { }
   roiDragState = null;
+  if (!activeApprovedSample && !isManualRoi) {
+    isManualRoi = true;
+    if (manualRoiBtn) manualRoiBtn.setAttribute('aria-pressed', 'true');
+    if (manualRoiLabel) manualRoiLabel.textContent = 'Auto ROI';
+    if (roiBoxLabel) roiBoxLabel.textContent = 'MANUAL ROI';
+    applyRoiBoxStyles();
+  }
   clearTimeout(roiDebounceId);
   roiDebounceId = setTimeout(() => evaluateRoiQualityOnly(), 120);
   if (heatmapEnabled) scheduleHeatmapRender();
@@ -643,7 +709,13 @@ function applyRoiBoxStyles() {
   roiBox.style.top = `${(roi.y * 100).toFixed(2)}%`;
   roiBox.style.width = `${(roi.w * 100).toFixed(2)}%`;
   roiBox.style.height = `${(roi.h * 100).toFixed(2)}%`;
-  roiReadout.textContent = `Focus Area: ${Math.round(roi.w * 100)}% × ${Math.round(roi.h * 100)}%`;
+  if (roiBox?.classList.contains('hidden')) {
+    roiReadout?.classList.add('hidden');
+  } else {
+    roiReadout?.classList.remove('hidden');
+    const prefix = isManualRoi ? 'Manual Focus' : (activeApprovedSample ? 'Annotated Focus' : 'Auto Focus');
+    roiReadout.textContent = `${prefix}: ${Math.round(roi.w * 100)}% × ${Math.round(roi.h * 100)}%`;
+  }
 }
 
 function getRoiCanvas(targetMaxDim = 224) {
@@ -785,44 +857,66 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
   updateSourceLock(detection);
   if (detection.valid && autoSelectSource) {
     if (detection.suggestedRoi && !activeApprovedSample) {
-      roi = detection.suggestedRoi;
-      applyRoiBoxStyles();
+      autoSavedRoi = { ...detection.suggestedRoi };
+      if (!isManualRoi) {
+        roi = detection.suggestedRoi;
+        applyRoiBoxStyles();
+      }
     }
     if (detection.type === 'nail') {
       roiBox?.classList.remove('hidden');
+      if (roiBoxLabel) roiBoxLabel.textContent = isManualRoi ? 'MANUAL ROI' : 'AUTO ROI';
+      applyRoiBoxStyles();
+      if (heatmapToggleBtn) heatmapToggleBtn.disabled = false;
       setSelectedSource('nail');
       autoSourceHint.textContent = `Auto-selected: Nail Bed (${detection.modelSource})`;
     } else if (detection.type === 'eye') {
       setSelectedSource('conjunctiva');
-      // Never show heuristic rectangular ROI over eyelashes on unsegmented eye uploads
-      roiBox?.classList.add('hidden');
+      if (!isManualRoi) {
+        // Hide heuristic rectangular ROI over eyelashes until user switches to Manual ROI
+        roiBox?.classList.add('hidden');
+        applyRoiBoxStyles();
+      }
       if (unetModel && !activeApprovedSample) {
         const segRes = await runUnetSegmentation(previewImg);
         if (segRes?.reliable) {
-          detectTitle.textContent = 'Eye Detected (Experimental U-Net Mask)';
-          detectDesc.textContent = `Translucent experimental conjunctiva mask shown (coverage ${segRes.coveragePct.toFixed(1)}%, max prob ${segRes.maxProb.toFixed(2)}). Not an anatomical annotation.`;
-          autoSourceHint.textContent = `Auto-detected: Eye Region (Experimental U-Net Mask · ${detection.modelSource})`;
+          if (heatmapToggleBtn) heatmapToggleBtn.disabled = false;
+          detectTitle.textContent = `Eye Detected (Experimental U-Net ${activeUnetVersion || ''} Mask)`;
+          detectDesc.textContent = `Translucent experimental conjunctiva mask shown (coverage ${segRes.coveragePct.toFixed(1)}%, max prob ${segRes.maxProb.toFixed(2)}). Use Manual ROI for non-diagnostic colour sampling.`;
+          autoSourceHint.textContent = `Auto-detected: Eye Region (Experimental U-Net ${activeUnetVersion || ''} · ${detection.modelSource})`;
         } else {
-          // Do not display scattered/unreliable mask patches by default
+          if (!isManualRoi) {
+            heatmapEnabled = false;
+            heatmapCanvas?.classList.add('hidden');
+            heatmapToggleBtn?.setAttribute('aria-pressed', 'false');
+            if (heatmapToggleBtn) heatmapToggleBtn.disabled = true;
+          }
           segMaskEnabled = false;
           segMaskToggleBtn?.setAttribute('aria-pressed', 'false');
           renderSegMaskOverlay();
           detectTitle.textContent = 'Eye Detected — Segmentation Uncertain';
           detectDesc.textContent = segRes
-            ? `Conjunctiva localization uncertain (coverage ${segRes.coveragePct.toFixed(1)}%, max prob ${segRes.maxProb.toFixed(2)}); misleading ROI hidden.`
-            : 'Conjunctiva segmentation uncertain; manual segmentation required.';
-          autoSourceHint.textContent = `Auto-detected: Eye Region (Segmentation Uncertain · ${detection.modelSource})`;
+            ? `Conjunctiva localization uncertain (U-Net ${activeUnetVersion || ''} coverage ${segRes.coveragePct.toFixed(1)}%, max prob ${segRes.maxProb.toFixed(2)}). Click Manual ROI to select a region for non-diagnostic colour analysis.`
+            : 'Conjunctiva segmentation uncertain; click Manual ROI to select a region for non-diagnostic colour analysis.';
+          autoSourceHint.textContent = `Auto-detected: Eye Region (Segmentation Uncertain · Manual ROI available)`;
         }
       } else {
+        if (!isManualRoi) {
+          heatmapEnabled = false;
+          heatmapCanvas?.classList.add('hidden');
+          heatmapToggleBtn?.setAttribute('aria-pressed', 'false');
+          if (heatmapToggleBtn) heatmapToggleBtn.disabled = true;
+        }
         clearSegMaskOverlay();
         detectTitle.textContent = 'Eye Detected — Manual Segmentation Required';
-        detectDesc.textContent = 'U-Net segmentation unavailable for this photo; misleading ROI hidden.';
-        autoSourceHint.textContent = `Auto-detected: Eye Region (Manual Segmentation Required · ${detection.modelSource})`;
+        detectDesc.textContent = 'U-Net segmentation unavailable; click Manual ROI to select a region for non-diagnostic colour analysis.';
+        autoSourceHint.textContent = `Auto-detected: Eye Region (Manual ROI available)`;
       }
     }
     if (detection.type === 'nail') clearSegMaskOverlay();
   } else if (!detection.valid) {
     roiBox?.classList.remove('hidden');
+    applyRoiBoxStyles();
     clearSegMaskOverlay();
     autoSourceHint.textContent = 'Upload a valid nail or eye photo';
     showToast('Please upload a real nail or eye photo.');
@@ -1066,6 +1160,13 @@ async function computeImageQuality(canvas) {
    ═══════════════════════════════════════════════════════════════ */
 heatmapToggleBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
+  if (!isManualRoi && lastDetection?.type === 'eye' && !activeApprovedSample && !lastSegMaskData?.reliable) {
+    heatmapEnabled = false;
+    heatmapCanvas?.classList.add('hidden');
+    heatmapToggleBtn.setAttribute('aria-pressed', 'false');
+    showToast('Heatmap disabled: eye segmentation uncertain (use Manual ROI).');
+    return;
+  }
   heatmapEnabled = !heatmapEnabled;
   heatmapToggleBtn.setAttribute('aria-pressed', String(heatmapEnabled));
   if (heatmapEnabled) {
@@ -1090,6 +1191,16 @@ async function renderHeatmapOverlay() {
   heatmapCanvas.height = dispH;
   const ctx = heatmapCanvas.getContext('2d');
   ctx.clearRect(0, 0, dispW, dispH);
+
+  // For unsegmented eye images in Auto ROI mode, use U-Net probability map only when reliable
+  if (!isManualRoi && lastDetection?.type === 'eye' && !activeApprovedSample) {
+    if (!lastSegMaskData?.reliable || !lastSegMaskData?.probs) {
+      heatmapCanvas.classList.add('hidden');
+      return;
+    }
+    drawProbMapToCanvas(heatmapCanvas, lastSegMaskData);
+    return;
+  }
 
   const GRID = 48;
   const roiCanvas = getRoiCanvas(GRID);
@@ -1546,16 +1657,17 @@ analyzeBtn?.addEventListener('click', async () => {
       eyeFeatures: extractedEyeFeats,
       quality,
       roi: { ...roi },
+      manualRoi: isManualRoi,
       approvedSample: activeApprovedSample,
       v3ResearchOut: v3Pred,
       eyeResearchOut: eyePred,
       diagnostics: {
-        detectedModality: `${source} (${lastDetection?.modelSource || 'unknown'})`,
-        loadedModels: `Nail V3: ${v3Weights ? 'Loaded' : 'Missing'} | Eye V1: ${eyeWeights ? 'Loaded' : 'Missing'} | U-Net V1: ${unetModel ? 'Loaded' : 'Missing'}`,
+        detectedModality: `${source} (${isManualRoi ? 'Manual ROI' : (lastDetection?.modelSource || 'unknown')})`,
+        loadedModels: `Nail V3: ${v3Weights ? 'Loaded' : 'Missing'} | Eye V1: ${eyeWeights ? 'Loaded' : 'Missing'} | U-Net ${activeUnetVersion || '—'}: ${unetModel ? 'Loaded' : 'Missing'}`,
         sampleEligibility: activeApprovedSample ? `Approved (${isEyeSample ? 'Eye' : 'Nail'}: ${activeApprovedSample.id})` : 'Ineligible (Unvalidated Personal Upload)',
         featureExtractionStatus: featStatus,
         unetSegmentationStats: lastSegMaskData
-          ? `Coverage ${lastSegMaskData.coveragePct.toFixed(2)}% | Max Prob ${lastSegMaskData.maxProb.toFixed(3)} | Mean Prob ${lastSegMaskData.meanProb.toFixed(3)} | ${lastSegMaskData.reliable ? 'Plausible' : 'Unreliable (OOD / scattered)'}`
+          ? `U-Net ${lastSegMaskData.modelVersion || activeUnetVersion || '—'} | Coverage ${lastSegMaskData.coveragePct.toFixed(2)}% | Max Prob ${lastSegMaskData.maxProb.toFixed(3)} | Mean Prob ${lastSegMaskData.meanProb.toFixed(3)} | ${lastSegMaskData.reliable ? 'Plausible' : 'Unreliable (OOD / scattered)'}`
           : 'Not run / Not applicable',
         inferenceInvoked,
         renderingSucceeded: 'Pending',
@@ -1584,7 +1696,9 @@ function renderResults(r) {
   resultsSection.classList.remove('hidden');
 
   const sourceNames = { nail: 'Nail Bed', sclera: 'Eye Sclera', conjunctiva: 'Inner Eyelid' };
-  resultRegionBadge.textContent = `Region: ${sourceNames[r.source]}`;
+  resultRegionBadge.textContent = (r.manualRoi && !r.approvedSample && r.source === 'nail')
+    ? 'Region: Manual Nail Selection (Non-Diagnostic)'
+    : `Region: ${sourceNames[r.source]}`;
 
   if (qualityDetailsSection) qualityDetailsSection.open = false;
 
@@ -1621,8 +1735,12 @@ function renderResults(r) {
       const v3Mae = v3c?.mae_g_dl != null ? v3c.mae_g_dl.toFixed(4) : '—';
       const v3Rmse = v3c?.rmse_g_dl != null ? v3c.rmse_g_dl.toFixed(4) : '—';
       const v3R2 = v3c?.r2 != null ? v3c.r2.toFixed(4) : '—';
+      const eyeOrig = eyeLightingRows.find(row => row.Condition === 'Original');
+      const eyeMae = eyeOrig?.MAE ? Number(eyeOrig.MAE).toFixed(4) : '—';
+      const eyeRmse = eyeOrig?.RMSE ? Number(eyeOrig.RMSE).toFixed(4) : '—';
+      const eyeR2 = eyeOrig?.R2 ? Number(eyeOrig.R2).toFixed(4) : '—';
       cc0EvalMetricsStrip.innerHTML = isEye
-        ? `<div><span>Model:</span> <strong>Eye V1 RF (Conjunctiva)</strong></div><div><span>Test MAE / RMSE:</span> <strong>1.3882 / 1.7954 g/dL</strong></div><div><span>Test R²:</span> <strong>0.4453</strong></div><div><span>Image Parity:</span> <strong>${absErr !== null ? absErr.toExponential(2) : '—'} g/dL</strong></div>`
+        ? `<div><span>Model:</span> <strong>Eye V1 RF (Conjunctiva)</strong></div><div><span>Test MAE / RMSE:</span> <strong>${eyeMae} / ${eyeRmse} g/dL</strong></div><div><span>Test R²:</span> <strong>${eyeR2}</strong></div><div><span>Image Parity:</span> <strong>${absErr !== null ? absErr.toExponential(2) : '—'} g/dL</strong></div>`
         : `<div><span>Model:</span> <strong>Nail V3 Ridge (Fingernail)</strong></div><div><span>Clean MAE / RMSE:</span> <strong>${v3Mae} / ${v3Rmse} g/dL</strong></div><div><span>Clean R²:</span> <strong>${v3R2}</strong></div><div><span>Vector Parity:</span> <strong>6.88e-7</strong></div>`;
     }
 
@@ -1649,11 +1767,15 @@ function renderResults(r) {
       : `Source: ${r.approvedSample.provenance?.doi || '10.6084/m9.figshare.25867432'} (${r.approvedSample.provenance?.license || 'CC0 1.0'}) · Not for clinical diagnosis.`;
     renderCc0ComparisonChart(est, refVal, isEye ? 'JS Output (Eye V1 RF)' : 'Estimated Hb (V3)', hasLab ? 'Lab Reference (CBC)' : 'Python Reference');
   } else if (r.source !== 'nail') {
-    resultRegionBadge.textContent = lastDetection?.conjunctivaLocalized
-      ? 'Region: Eye (Experimental Lower-Lid ROI)'
-      : 'Region: Eye Detected (Conjunctiva Uncertain)';
+    resultRegionBadge.textContent = r.manualRoi
+      ? 'Region: Manual Eye Selection (Non-Diagnostic)'
+      : (lastDetection?.conjunctivaLocalized
+        ? 'Region: Eye (Experimental Lower-Lid ROI)'
+        : 'Region: Eye Detected (Conjunctiva Uncertain)');
     resultHeadline.textContent = 'Hemoglobin Estimation Unavailable';
-    resultSummaryText.textContent = 'Eye detection is distinct from conjunctiva segmentation; hemoglobin estimation requires manually segmented conjunctiva and clinical validation.';
+    resultSummaryText.textContent = r.manualRoi
+      ? 'Non-diagnostic colour and quality analysis completed on your manually selected eye region. Personal hemoglobin estimation remains disabled.'
+      : 'Eye detection is distinct from conjunctiva segmentation; hemoglobin estimation requires manually segmented conjunctiva and clinical validation.';
     cc0ComparisonCard.classList.add('hidden');
     hbUnavailableCard?.classList.remove('hidden');
     if (hbUnavailableTitle) hbUnavailableTitle.textContent = eyeWeights ? 'Eye Detected — Manual Conjunctiva Segmentation & Validation Required' : 'Eye Model Weights Pending';
@@ -1787,18 +1909,26 @@ printBtn?.addEventListener('click', () => {
 downloadBtn?.addEventListener('click', () => {
   if (!lastResult) return;
   const r = lastResult;
-  const isCc0 = Boolean(r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null);
+  const isNailSample = Boolean(r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null);
+  const isEyeSample = Boolean(r.approvedSample && r.source !== 'nail' && r.eyeResearchOut !== null);
+  const hasResearchOut = isNailSample || isEyeSample;
+  const est = isNailSample ? r.v3ResearchOut : r.eyeResearchOut;
+  const hasLab = typeof r.approvedSample?.lab_hb_g_dl === 'number';
+  const refVal = hasLab ? r.approvedSample.lab_hb_g_dl : r.approvedSample?.expected_prediction;
   const text = [
-    isCc0 ? '=== Experimental Hemoglobin Report — Not for Clinical Diagnosis ===' : '=== 404: Iron Not Found — Hemoglobin Research Report ===',
+    hasResearchOut ? '=== Experimental Hemoglobin Report — Not for Clinical Diagnosis ===' : '=== 404: Iron Not Found — Non-Diagnostic Research Report ===',
     `Date: ${new Date().toLocaleString()}`,
-    `Region: ${r.source}`,
-    ...(isCc0 ? [
+    `Region: ${r.manualRoi ? `${r.source} (Manual ROI)` : r.source}`,
+    ...(hasResearchOut ? [
       `Sample: ${r.approvedSample.label}`,
-      `Estimated Hemoglobin (V3): ${r.v3ResearchOut.toFixed(2)} g/dL`,
-      `Laboratory Reference:      ${r.approvedSample.lab_hb_g_dl.toFixed(1)} g/dL`,
-      `Absolute Prediction Error: ${Math.abs(r.v3ResearchOut - r.approvedSample.lab_hb_g_dl).toFixed(2)} g/dL`,
+      `Model: ${isNailSample ? 'Nail V3 Ridge' : 'Eye V1 Random Forest'}`,
+      `Estimated Hemoglobin: ${est.toFixed(isEyeSample ? 4 : 2)} g/dL`,
+      ...(typeof refVal === 'number' ? [
+        `${hasLab ? 'Laboratory Reference' : 'Python Reference'}: ${refVal.toFixed(isEyeSample ? 4 : 1)} g/dL`,
+        `${hasLab ? 'Absolute Prediction Error' : 'JS vs Python Parity Diff'}: ${Math.abs(est - refVal).toExponential(3)} g/dL`,
+      ] : []),
     ] : [
-      'Hemoglobin Estimation: Unavailable (non-diagnostic / unvalidated or non-fingernail region)',
+      'Hemoglobin Estimation: Unavailable (non-diagnostic / unvalidated personal upload)',
     ]),
     `Image Quality Score: ${r.quality.definedScore}/100 (${r.quality.blurLabel}, ${r.quality.exposureLabel}, ${r.quality.colorLabel})`,
     'Disclaimer: Experimental research prototype only. Not for clinical diagnosis.',
@@ -1807,7 +1937,7 @@ downloadBtn?.addEventListener('click', () => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = isCc0 ? 'experimental-hemoglobin-report.txt' : 'anemia-research-report.txt';
+  a.download = hasResearchOut ? 'experimental-hemoglobin-report.txt' : 'anemia-research-report.txt';
   a.click();
   URL.revokeObjectURL(url);
   showToast('Downloaded report (.txt).');
@@ -1816,12 +1946,19 @@ downloadBtn?.addEventListener('click', () => {
 shareBtn?.addEventListener('click', () => {
   if (!lastResult) return;
   const r = lastResult;
+  const isNailSample = Boolean(r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null);
+  const isEyeSample = Boolean(r.approvedSample && r.source !== 'nail' && r.eyeResearchOut !== null);
+  const est = isNailSample ? r.v3ResearchOut : r.eyeResearchOut;
+  const hasLab = typeof r.approvedSample?.lab_hb_g_dl === 'number';
+  const refVal = hasLab ? r.approvedSample.lab_hb_g_dl : r.approvedSample?.expected_prediction;
   const lines = [
-    '=== 404: Iron Not Found — Non-Diagnostic Analysis Report ===',
-    `Region: ${r.source}`,
+    '=== 404: Iron Not Found — Research Analysis Report ===',
+    `Region: ${r.manualRoi ? `${r.source} (Manual ROI)` : r.source}`,
     `Image Quality Score: ${r.quality.definedScore}/100 (${r.quality.blurLabel}, ${r.quality.exposureLabel}, ${r.quality.colorLabel})`,
     `RGB Composition: R ${(r.features.rChromaticity * 100).toFixed(1)}% | G ${(r.features.gChromaticity * 100).toFixed(1)}% | B ${(r.features.bChromaticity * 100).toFixed(1)}%`,
-    ...(r.approvedSample && r.v3ResearchOut !== null ? [`CC0 Sample V3 Output: ${r.v3ResearchOut.toFixed(2)} g/dL (Lab Ref: ${r.approvedSample.lab_hb_g_dl.toFixed(1)} g/dL)`] : []),
+    ...((isNailSample || isEyeSample) && typeof refVal === 'number'
+      ? [`${isNailSample ? 'Nail V3' : 'Eye V1 RF'} Output: ${est.toFixed(isEyeSample ? 4 : 2)} g/dL (${hasLab ? 'Lab Ref' : 'Python Ref'}: ${refVal.toFixed(isEyeSample ? 4 : 1)} g/dL)`]
+      : []),
     'Disclaimer: Experimental research prototype only. Not for medical diagnosis.',
   ];
   navigator.clipboard.writeText(lines.join('\n')).then(() => showToast('Report copied to clipboard.')).catch(() => { });
@@ -2064,6 +2201,38 @@ function renderResearchCharts() {
       },
     });
   }
+
+  if (unetV1V2Canvas && unetComparisonRows.length > 0) {
+    if (unetV1V2ChartInstance) unetV1V2ChartInstance.destroy();
+    const conds = ['Original', 'Dim', 'Bright', 'Warm', 'Cool'];
+    const v1Dice = conds.map(c => {
+      const r = unetComparisonRows.find(x => x.Condition === c && x.Model === 'V1');
+      return r ? +(Number(r.Dice) * 100).toFixed(2) : 0;
+    });
+    const v2Dice = conds.map(c => {
+      const r = unetComparisonRows.find(x => x.Condition === c && x.Model === 'V2');
+      return r ? +(Number(r.Dice) * 100).toFixed(2) : 0;
+    });
+    unetV1V2ChartInstance = new window.Chart(unetV1V2Canvas, {
+      type: 'bar',
+      data: {
+        labels: conds,
+        datasets: [
+          { label: 'U-Net V1 Dice (%)', data: v1Dice, backgroundColor: '#94a3b8', borderRadius: 4 },
+          { label: 'U-Net V2 Dice (%)', data: v2Dice, backgroundColor: '#0d9488', borderRadius: 4 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { ticks: { color: textCol }, grid: { display: false } },
+          y: { min: 0, max: 100, ticks: { color: textCol }, grid: { color: gridCol } },
+        },
+        plugins: { legend: { labels: { color: textCol, boxWidth: 12 } } },
+      },
+    });
+  }
 }
 
 function populateResearchMetrics() {
@@ -2095,14 +2264,29 @@ function populateResearchMetrics() {
     ).join('');
   }
   renderResearchCharts();
-  if (loadedSegReport) {
+  if (loadedSegReportV2 && Array.isArray(loadedSegReportV2.results)) {
+    const s2 = loadedSegReportV2;
+    const findV2 = (cond) => s2.results.find(r => r.Condition === cond && r.Model === 'V2');
+    const orig = findV2('Original');
+    const dim = findV2('Dim');
+    const cool = findV2('Cool');
+    const v2All = s2.results.filter(r => r.Model === 'V2');
+    const totEmpty = v2All.reduce((a, r) => a + Number(r.Empty_Masks || 0), 0);
+    const totSmall = v2All.reduce((a, r) => a + Number(r.Small_Masks || 0), 0);
+    if (unetSplitVal) unetSplitVal.textContent = `${s2.training_images} train / ${s2.validation_images} val / ${s2.test_images} test`;
+    if (unetDiceVal) unetDiceVal.textContent = orig ? `${(Number(orig.Dice) * 100).toFixed(2)}% / ${(Number(orig.IoU) * 100).toFixed(2)}%` : '—';
+    if (unetIouVal) unetIouVal.textContent = dim ? `${(Number(dim.Dice) * 100).toFixed(2)}% / ${(Number(dim.IoU) * 100).toFixed(2)}%` : '—';
+    if (unetMinmaxVal) unetMinmaxVal.textContent = cool ? `${(Number(cool.Dice) * 100).toFixed(2)}% / ${(Number(cool.IoU) * 100).toFixed(2)}%` : '—';
+    if (unetEpochsVal) unetEpochsVal.textContent = `Epoch ${s2.best_epoch}`;
+    if (unetEmptyVal) unetEmptyVal.textContent = `${totEmpty} / ${totSmall} (all conditions)`;
+  } else if (loadedSegReport) {
     const s = loadedSegReport;
     if (unetSplitVal) unetSplitVal.textContent = `${s.training_images} train / ${s.validation_images} val / ${s.test_images} test`;
-    if (unetDiceVal) unetDiceVal.textContent = `${Number(s.mean_dice).toFixed(4)} (±${Number(s.dice_std).toFixed(4)})`;
-    if (unetIouVal) unetIouVal.textContent = Number(s.mean_iou).toFixed(4);
-    if (unetMinmaxVal) unetMinmaxVal.textContent = `${Number(s.best_dice).toFixed(4)} / ${Number(s.worst_dice).toFixed(4)}`;
+    if (unetDiceVal) unetDiceVal.textContent = `${(Number(s.mean_dice) * 100).toFixed(2)}% / ${(Number(s.mean_iou) * 100).toFixed(2)}%`;
+    if (unetIouVal) unetIouVal.textContent = '—';
+    if (unetMinmaxVal) unetMinmaxVal.textContent = '—';
     if (unetEpochsVal) unetEpochsVal.textContent = `${s.epochs_completed} (best ${s.best_epoch})`;
-    if (unetEmptyVal) unetEmptyVal.textContent = String(s.empty_predictions);
+    if (unetEmptyVal) unetEmptyVal.textContent = `${s.empty_predictions} / —`;
   }
   if (loadedE2eReport) {
     const e = loadedE2eReport;
@@ -2157,16 +2341,19 @@ function buildUnetModel(weightsJson) {
   const out = tf.layers.conv2d({ filters: 1, kernelSize: 1, padding: 'valid', activation: 'sigmoid', name: 'conv2d_14' }).apply(d1b);
   const model = tf.model({ inputs: inp, outputs: out });
 
+  let loadedLayers = 0;
   for (const lJson of weightsJson.layers) {
     if (!Array.isArray(lJson.weights) || lJson.weights.length === 0) continue;
     const layer = model.getLayer(lJson.name);
     const tensors = lJson.weights.map(t => tf.tensor(t.values, t.shape, 'float32'));
     layer.setWeights(tensors);
     tensors.forEach(t => t.dispose());
+    loadedLayers++;
   }
   const paramCount = model.countParams();
-  if (paramCount !== 487297) {
-    console.warn(`Unexpected U-Net parameter count: ${paramCount} (expected 487297)`);
+  if (loadedLayers !== 15 || paramCount !== 487297) {
+    model.dispose();
+    throw new Error(`U-Net weight validation failed (layers=${loadedLayers}, params=${paramCount})`);
   }
   return model;
 }
@@ -2195,8 +2382,50 @@ async function verifyUnetParity(model, parityJson) {
 
 function clearSegMaskOverlay() {
   lastSegMaskData = null;
+  probMapEnabled = false;
   segMaskCanvas?.classList.add('hidden');
   segMaskToggleBtn?.classList.add('hidden');
+  probMapCanvas?.classList.add('hidden');
+  probMapToggleBtn?.classList.add('hidden');
+  probMapToggleBtn?.setAttribute('aria-pressed', 'false');
+}
+
+function drawProbMapToCanvas(targetCanvas, segData) {
+  if (!targetCanvas || !segData?.probs) return;
+  const dispW = previewImg.clientWidth || previewImg.width;
+  const dispH = previewImg.clientHeight || previewImg.height;
+  if (!dispW || !dispH) return;
+
+  targetCanvas.width = dispW;
+  targetCanvas.height = dispH;
+  const ctx = targetCanvas.getContext('2d');
+  ctx.clearRect(0, 0, dispW, dispH);
+
+  const { probs, padX, padY, newW, newH } = segData;
+  const off = document.createElement('canvas');
+  off.width = 256;
+  off.height = 256;
+  const offCtx = off.getContext('2d');
+  const imgData = offCtx.createImageData(256, 256);
+  for (let i = 0; i < 65536; i++) {
+    const v = clamp(probs[i], 0, 1);
+    const p = i * 4;
+    imgData.data[p] = Math.round(255 * clamp(1.5 - Math.abs(4 * v - 3), 0, 1));
+    imgData.data[p + 1] = Math.round(255 * clamp(1.5 - Math.abs(4 * v - 2), 0, 1));
+    imgData.data[p + 2] = Math.round(255 * clamp(1.5 - Math.abs(4 * v - 1), 0, 1));
+    imgData.data[p + 3] = v >= 0.05 ? Math.round(40 + v * 150) : 0;
+  }
+  offCtx.putImageData(imgData, 0, 0);
+  ctx.drawImage(off, padX, padY, newW, newH, 0, 0, dispW, dispH);
+}
+
+function renderProbMapOverlay() {
+  if (!probMapCanvas || !lastSegMaskData || !probMapEnabled) {
+    probMapCanvas?.classList.add('hidden');
+    return;
+  }
+  drawProbMapToCanvas(probMapCanvas, lastSegMaskData);
+  probMapCanvas.classList.remove('hidden');
 }
 
 function renderSegMaskOverlay() {
@@ -2327,11 +2556,19 @@ async function runUnetSegmentation(imgEl) {
     const coveragePct = (fgPixels / regionCount) * 100;
     const meanProb = sumProb / regionCount;
     const reliable = coveragePct >= 2.0 && coveragePct <= 55.0 && maxProb >= 0.70;
-    lastSegMaskData = { mask256, padX, padY, newW, newH, natW, natH, fgPixels, coveragePct, minProb, maxProb, meanProb, reliable };
+    lastSegMaskData = {
+      modelVersion: activeUnetVersion,
+      probs: new Float32Array(probs),
+      mask256, padX, padY, newW, newH, natW, natH, fgPixels, coveragePct, minProb, maxProb, meanProb, reliable,
+    };
     segMaskEnabled = true;
+    probMapEnabled = false;
     segMaskToggleBtn?.classList.remove('hidden');
     segMaskToggleBtn?.setAttribute('aria-pressed', 'true');
+    probMapToggleBtn?.classList.remove('hidden');
+    probMapToggleBtn?.setAttribute('aria-pressed', 'false');
     renderSegMaskOverlay();
+    renderProbMapOverlay();
     return lastSegMaskData;
   } finally {
     if (outTensor) outTensor.dispose();
@@ -2343,6 +2580,13 @@ segMaskToggleBtn?.addEventListener('click', () => {
   segMaskEnabled = !segMaskEnabled;
   segMaskToggleBtn.setAttribute('aria-pressed', String(segMaskEnabled));
   renderSegMaskOverlay();
+});
+
+probMapToggleBtn?.addEventListener('click', () => {
+  if (!lastSegMaskData) return;
+  probMapEnabled = !probMapEnabled;
+  probMapToggleBtn.setAttribute('aria-pressed', String(probMapEnabled));
+  renderProbMapOverlay();
 });
 
 window.runUnetImageParityTests = async function () {
@@ -2417,7 +2661,7 @@ async function fetchFirstOk(urls, asText = false) {
 
 async function autoLoadArtifacts() {
   const tArtStart = performance.now();
-  const [r3, r2, w3, weye, ref, eyeRef, ablCsv, lightCsv, ccCsv, smp, eyeImgRef, segRep, unetW, unetPar, e2eRep, e2eLight] = await Promise.allSettled([
+  const [r3, r2, w3, weye, ref, eyeRef, ablCsv, lightCsv, ccCsv, smp, eyeImgRef, segRep, unetW, unetPar, e2eRep, e2eLight, unetV2W, unetV2Par, segRepV2, unetCompCsv] = await Promise.allSettled([
     fetch('./evaluation_report_v3.json').then(r => (r.ok ? r.json() : null)),
     fetch('./evaluation_report_v2.json').then(r => (r.ok ? r.json() : null)),
     fetch('./models/v3_weights.json').then(r => (r.ok ? r.json() : null)),
@@ -2434,6 +2678,10 @@ async function autoLoadArtifacts() {
     fetchFirstOk(['./models/unet_export/unet_parity.json', './models/unet/unet_parity.json']),
     fetchFirstOk(['./models/unet_export/end_to_end_report.json', './models/unet/end_to_end_report.json']),
     fetchFirstOk(['./models/unet_export/end_to_end_lighting.csv', './models/unet/end_to_end_lighting.csv'], true),
+    fetchFirstOk(['./models/unet_v2_export/unet_v2_browser/unet_v2_browser_weights.json']),
+    fetchFirstOk(['./models/unet_v2_export/unet_v2_browser/unet_v2_parity.json']),
+    fetchFirstOk(['./models/unet_v2_export/segmentation_report_v2.json']),
+    fetchFirstOk(['./models/unet_v2_export/unet_v2_comparison.csv'], true),
   ]);
 
   if (r3.status === 'fulfilled' && r3.value) loadedV3Report = r3.value;
@@ -2446,12 +2694,24 @@ async function autoLoadArtifacts() {
   if (segRep.status === 'fulfilled' && segRep.value) loadedSegReport = segRep.value;
   if (e2eRep.status === 'fulfilled' && e2eRep.value) loadedE2eReport = e2eRep.value;
   if (e2eLight.status === 'fulfilled' && e2eLight.value) e2eLightingRows = parseCsvRows(e2eLight.value);
+  if (segRepV2.status === 'fulfilled' && segRepV2.value) loadedSegReportV2 = segRepV2.value;
+  if (unetCompCsv.status === 'fulfilled' && unetCompCsv.value) unetComparisonRows = parseCsvRows(unetCompCsv.value);
 
-  if (unetW.status === 'fulfilled' && unetW.value?.layers) {
+  // Prefer U-Net V2, fall back to V1 if V2 fails to load
+  if (unetV2W.status === 'fulfilled' && unetV2W.value?.layers) {
+    try {
+      unetModel = buildUnetModel(unetV2W.value);
+      activeUnetVersion = 'V2';
+    } catch (err) {
+      console.warn('U-Net V2 reconstruction failed, falling back to V1:', err);
+    }
+  }
+  if (!unetModel && unetW.status === 'fulfilled' && unetW.value?.layers) {
     try {
       unetModel = buildUnetModel(unetW.value);
+      activeUnetVersion = 'V1';
     } catch (err) {
-      console.warn('U-Net V1 reconstruction failed:', err);
+      console.warn('U-Net V1 fallback reconstruction failed:', err);
     }
   }
 
@@ -2460,7 +2720,11 @@ async function autoLoadArtifacts() {
 
   if (nailV3StatusEl) nailV3StatusEl.textContent = v3Weights ? 'Nail V3: Ready' : 'Nail V3: Missing';
   if (eyeV1StatusEl) eyeV1StatusEl.textContent = eyeWeights ? 'Eye V1: Ready' : 'Eye V1: Missing';
-  if (unetV1StatusEl) unetV1StatusEl.textContent = unetModel ? 'U-Net V1: Ready' : 'U-Net V1: Missing';
+  if (unetV1StatusEl) {
+    unetV1StatusEl.textContent = activeUnetVersion === 'V2'
+      ? 'U-Net V2: Ready'
+      : (activeUnetVersion === 'V1' ? 'U-Net V1: Ready (Fallback)' : 'U-Net: Missing');
+  }
 
   researchModelsReady = Boolean(v3Weights || eyeWeights || unetModel);
   modelReady = researchModelsReady || cvModelsReady;
@@ -2511,7 +2775,7 @@ async function autoLoadArtifacts() {
 
   // Defer expensive parity checks until after the UI and CLIP become usable
   setTimeout(() => {
-    runParityChecksAsync(ref, eyeRef, unetPar).catch(err => {
+    runParityChecksAsync(ref, eyeRef, activeUnetVersion === 'V2' ? unetV2Par : unetPar).catch(err => {
       console.warn('[Init] Parity check error (non-blocking):', err);
     });
   }, 1200);
@@ -2522,10 +2786,10 @@ async function runParityChecksAsync(ref, eyeRef, unetPar) {
   if (unetModel && unetPar.status === 'fulfilled' && unetPar.value) {
     const up = await verifyUnetParity(unetModel, unetPar.value);
     if (unetEvalStatusEl && up) {
-      unetEvalStatusEl.textContent = `U-Net Parity max ${up.maxDiff.toExponential(2)} · mean ${up.meanDiff.toExponential(2)}`;
+      unetEvalStatusEl.textContent = `U-Net ${activeUnetVersion || ''} Parity max ${up.maxDiff.toExponential(2)} · mean ${up.meanDiff.toExponential(2)}`;
     }
   } else if (unetEvalStatusEl) {
-    unetEvalStatusEl.textContent = unetModel ? 'U-Net Loaded (No Parity Ref)' : 'U-Net Missing';
+    unetEvalStatusEl.textContent = unetModel ? `U-Net ${activeUnetVersion || ''} Loaded (No Parity Ref)` : 'U-Net Missing';
   }
 
   let parityTxt = 'Experimental Prototype';
