@@ -72,6 +72,7 @@ const resultsEmpty = document.getElementById('results-empty');
 const resultsLoading = document.getElementById('results-loading');
 const resultsSection = document.getElementById('results-section');
 const resultRegionBadge = document.getElementById('result-region-badge');
+const qualityStatusPill = document.getElementById('quality-status-pill');
 const resultHeadline = document.getElementById('result-headline');
 const resultSummaryBox = document.getElementById('result-summary-box');
 const resultSummaryText = document.getElementById('result-summary-text');
@@ -101,6 +102,7 @@ const cc0LabVal = document.getElementById('cc0-lab-val');
 const cc0DiffVal = document.getElementById('cc0-diff-val');
 const cc0EvalMetricsStrip = document.getElementById('cc0-eval-metrics-strip');
 const cc0FeatureVizStrip = document.getElementById('cc0-feature-viz-strip');
+const cc0SimpleNote = document.getElementById('cc0-simple-note');
 const cc0MedicalNote = document.getElementById('cc0-medical-note');
 const cc0ProvenanceNote = document.getElementById('cc0-provenance-note');
 const cc0HbBarCanvas = document.getElementById('cc0-hb-bar-chart');
@@ -110,6 +112,11 @@ const hbUnavailableCard = document.getElementById('hb-unavailable-card');
 const hbUnavailableTitle = document.getElementById('hb-unavailable-title');
 const hbUnavailableBody = document.getElementById('hb-unavailable-body');
 const qualityDetailsSection = document.getElementById('quality-details-section');
+const personalCalDetails = document.getElementById('personal-cal-details');
+const calStatusNote = document.getElementById('cal-status-note');
+const calCbcInput = document.getElementById('cal-cbc-input');
+const saveCalBtn = document.getElementById('save-cal-btn');
+const clearCalBtn = document.getElementById('clear-cal-btn');
 
 const imagingNotes = document.getElementById('imaging-notes');
 const devDiagnosticsBody = document.getElementById('dev-diagnostics-body');
@@ -175,7 +182,13 @@ let mobilenetModel = null;
 let cocoSsdModel = null;
 let blazefaceModel = null;
 let handposeModel = null;
+let mpHandLandmarker = null;
+let mpFaceLandmarker = null;
+let mpTasksVisionMod = null;
+let owlVitDetector = null;
+let transformersModRef = null;
 let clipClassifier = null;
+let lastSuggestedSkinRect = null;
 let modelReady = false;
 let researchModelsReady = false;
 let cvModelsReady = false;
@@ -183,6 +196,7 @@ let landmarkInitFinished = false;
 let initStarted = false;
 const initTimings = (window.__iron404InitTimings = {});
 let v3Weights = null;
+let nailV4Weights = null;
 let eyeWeights = null;
 let unetModel = null;
 let activeUnetVersion = null;
@@ -293,7 +307,7 @@ function withTimeout(promise, ms, label) {
 }
 
 function refreshGlobalStatus() {
-  const landmarkCount = [blazefaceModel, handposeModel].filter(Boolean).length;
+  const landmarkCount = [blazefaceModel, mpHandLandmarker, handposeModel].filter(Boolean).length;
   const hasResearch = Boolean(v3Weights || eyeWeights || unetModel);
   const hasClip = Boolean(clipClassifier);
 
@@ -301,7 +315,7 @@ function refreshGlobalStatus() {
     setModelStatus('loading', 'Loading models');
     return;
   }
-  if (!hasClip && !landmarkInitFinished) {
+  if (!hasClip && landmarkCount === 0 && !landmarkInitFinished) {
     setModelStatus('loading', 'Initializing computer vision');
     return;
   }
@@ -309,8 +323,8 @@ function refreshGlobalStatus() {
     setModelStatus('error', 'Initialization failed');
     return;
   }
-  if (hasResearch && hasClip) {
-    setModelStatus('ready', landmarkCount > 0 ? 'AI Ready + CLIP' : 'AI Ready');
+  if (hasResearch && (hasClip || landmarkCount > 0)) {
+    setModelStatus('ready', hasClip && landmarkCount > 0 ? 'AI Ready + CLIP' : 'AI Ready');
     return;
   }
   setModelStatus('ready', 'AI Ready (Limited Mode)');
@@ -325,50 +339,163 @@ async function initModels() {
     dismissSplash();
   }, 1600);
 
-  // Phase 2: Load fast CLIP vision classifier first (~2s WASM, zero WebGL contention)
-  await loadClipVisionModel();
+  // Phase 2: Start CLIP in background; wait at most 4s before progressing to landmarks
+  const clipPromise = loadClipVisionModel();
+  await Promise.race([clipPromise, new Promise(r => setTimeout(r, 4000))]);
 
   clearTimeout(maxSplashTimer);
   if (loadingProgFill) loadingProgFill.style.width = '100%';
   dismissSplash();
 
-  cvModelsReady = Boolean(clipClassifier || blazefaceModel || handposeModel);
+  cvModelsReady = Boolean(clipClassifier || blazefaceModel || mpHandLandmarker || handposeModel);
   modelReady = researchModelsReady || cvModelsReady;
   updateAnalyzeBtn();
   refreshGlobalStatus();
 
-  // Phase 4: Progressively load optional landmark models sequentially with 45s timeout (non-blocking)
+  // Phase 4: Load landmark models concurrently with 15s timeout (non-blocking)
   loadProgressiveLandmarkModels(false);
 }
 
 async function loadProgressiveLandmarkModels(isRetry = false) {
   if (isRetry) landmarkInitFinished = false;
-  const LANDMARK_TIMEOUT_MS = 45000;
-  if (!blazefaceModel && typeof blazeface !== 'undefined') {
-    try {
-      blazefaceModel = await withTimeout(blazeface.load(), LANDMARK_TIMEOUT_MS, 'blazeface');
-      cvModelsReady = true;
-      updateAnalyzeBtn();
-      refreshGlobalStatus();
-    } catch (_) { /* logged in withTimeout */ }
-  }
-  if (!handposeModel && typeof handpose !== 'undefined') {
-    try {
-      handposeModel = await withTimeout(handpose.load(), LANDMARK_TIMEOUT_MS, 'handpose');
-      cvModelsReady = true;
-      updateAnalyzeBtn();
-      refreshGlobalStatus();
-    } catch (_) { /* logged in withTimeout */ }
-  }
+  const LANDMARK_TIMEOUT_MS = 15000;
+  await Promise.allSettled([
+    (!blazefaceModel && typeof blazeface !== 'undefined')
+      ? withTimeout(blazeface.load(), LANDMARK_TIMEOUT_MS, 'blazeface')
+          .then(m => { blazefaceModel = m; cvModelsReady = true; updateAnalyzeBtn(); refreshGlobalStatus(); })
+          .catch(() => {})
+      : Promise.resolve(),
+    (!mpHandLandmarker)
+      ? loadMediaPipeHandLandmarker()
+      : Promise.resolve(),
+  ]);
   landmarkInitFinished = true;
   refreshGlobalStatus();
+
+  // Load legacy handpose silently in background only if MediaPipe didn't load
+  if (!mpHandLandmarker && !handposeModel && typeof handpose !== 'undefined') {
+    withTimeout(handpose.load(), LANDMARK_TIMEOUT_MS, 'handpose')
+      .then(m => { handposeModel = m; cvModelsReady = true; updateAnalyzeBtn(); refreshGlobalStatus(); })
+      .catch(() => {});
+  }
 }
 window.retryOptionalCvModels = () => loadProgressiveLandmarkModels(true);
+
+async function loadMediaPipeHandLandmarker() {
+  if (mpHandLandmarker) return mpHandLandmarker;
+  try {
+    const mp = await withTimeout(
+      import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs'),
+      45000,
+      'mediapipe_vision'
+    );
+    const vision = await mp.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    const modelUrl = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+    try {
+      mpHandLandmarker = await withTimeout(
+        mp.HandLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+          runningMode: 'IMAGE',
+          numHands: 2,
+          minHandDetectionConfidence: 0.35,
+          minHandPresenceConfidence: 0.35,
+        }),
+        45000,
+        'mediapipe_hand'
+      );
+    } catch (_) {
+      mpHandLandmarker = await withTimeout(
+        mp.HandLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+          runningMode: 'IMAGE',
+          numHands: 2,
+          minHandDetectionConfidence: 0.35,
+          minHandPresenceConfidence: 0.35,
+        }),
+        45000,
+        'mediapipe_hand_cpu'
+      );
+    }
+    cvModelsReady = true;
+    updateAnalyzeBtn();
+    refreshGlobalStatus();
+  } catch (err) {
+    console.warn('MediaPipe HandLandmarker skipped:', err?.message || err);
+  }
+  return mpHandLandmarker;
+}
+
+async function getMediaPipeVision() {
+  if (mpTasksVisionMod) return mpTasksVisionMod;
+  const mp = await withTimeout(
+    import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs'),
+    20000,
+    'mediapipe_vision'
+  );
+  const vision = await mp.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  mpTasksVisionMod = { mp, vision };
+  return mpTasksVisionMod;
+}
+
+async function loadMediaPipeFaceLandmarker() {
+  if (mpFaceLandmarker) return mpFaceLandmarker;
+  try {
+    const { mp, vision } = await getMediaPipeVision();
+    const modelUrl = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+    try {
+      mpFaceLandmarker = await withTimeout(
+        mp.FaceLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+          runningMode: 'IMAGE',
+          numFaces: 1,
+          minFaceDetectionConfidence: 0.35,
+          minFacePresenceConfidence: 0.35,
+        }),
+        20000,
+        'mediapipe_face'
+      );
+    } catch (_) {
+      mpFaceLandmarker = await withTimeout(
+        mp.FaceLandmarker.createFromOptions(vision, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+          runningMode: 'IMAGE',
+          numFaces: 1,
+          minFaceDetectionConfidence: 0.35,
+          minFacePresenceConfidence: 0.35,
+        }),
+        20000,
+        'mediapipe_face_cpu'
+      );
+    }
+  } catch (err) {
+    console.warn('MediaPipe FaceLandmarker skipped:', err?.message || err);
+  }
+  return mpFaceLandmarker;
+}
+
+async function loadOwlVitDetector() {
+  if (owlVitDetector) return owlVitDetector;
+  try {
+    if (!transformersModRef) {
+      transformersModRef = await withTimeout(import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2'), 45000, 'transformers_import');
+      transformersModRef.env.allowLocalModels = false;
+    }
+    owlVitDetector = await withTimeout(
+      transformersModRef.pipeline('zero-shot-object-detection', 'Xenova/owlvit-base-patch32', { quantized: true }),
+      60000,
+      'owlvit_nail'
+    );
+  } catch (err) {
+    console.warn('OWL-ViT nail detector unavailable:', err?.message || err);
+  }
+  return owlVitDetector;
+}
 
 async function loadClipVisionModel() {
   if (clipClassifier) return;
   try {
     const mod = await withTimeout(import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2'), 45000, 'transformers_import');
+    transformersModRef = mod;
     mod.env.allowLocalModels = false;
     clipClassifier = await withTimeout(
       mod.pipeline('zero-shot-image-classification', 'Xenova/clip-vit-base-patch32', { quantized: true }),
@@ -562,6 +689,79 @@ function applySkinRoiOverlay(skinTlbr, natW, natH) {
   skinRoiBox.classList.remove('hidden');
 }
 
+function rectsOverlap(skinR, nailR, pad = 0.02) {
+  if (!skinR || !nailR) return false;
+  return !(
+    skinR.sx + skinR.sw <= nailR.x - pad ||
+    skinR.sx >= nailR.x + nailR.w + pad ||
+    skinR.sy + skinR.sh <= nailR.y - pad ||
+    skinR.sy >= nailR.y + nailR.h + pad
+  );
+}
+
+function getSurroundingSkinRect(roiObj) {
+  if (!roiObj) return null;
+  if (!isManualRoi && lastSuggestedSkinRect && !rectsOverlap(lastSuggestedSkinRect, roiObj, 0.02)) {
+    return lastSuggestedSkinRect;
+  }
+  const sw = 0.07, sh = 0.07;
+  const cx = roiObj.x + roiObj.w * 0.5;
+  const cy = roiObj.y + roiObj.h * 0.5;
+  const gap1 = Math.max(0.05, Math.max(roiObj.w, roiObj.h) * 0.55);
+  const gap2 = gap1 + 0.06;
+  const rawCands = [];
+  for (const g of [gap1, gap2]) {
+    rawCands.push(
+      { sx: cx - sw * 0.5, sy: roiObj.y + roiObj.h + g },
+      { sx: roiObj.x + roiObj.w + g, sy: cy - sh * 0.5 },
+      { sx: roiObj.x - sw - g, sy: cy - sh * 0.5 },
+      { sx: cx - sw * 0.5, sy: roiObj.y - sh - g }
+    );
+  }
+  const candidates = rawCands.filter(c =>
+    c.sx >= 0.01 && c.sy >= 0.01 && c.sx + sw <= 0.99 && c.sy + sh <= 0.99 &&
+    !rectsOverlap({ sx: c.sx, sy: c.sy, sw, sh }, roiObj, 0.025)
+  );
+
+  if (candidates.length === 0) return null;
+
+  try {
+    if (previewImg && (previewImg.naturalWidth || previewImg.width)) {
+      const S = 96;
+      const c = document.createElement('canvas');
+      c.width = S; c.height = S;
+      c.getContext('2d').drawImage(previewImg, 0, 0, S, S);
+      const data = c.getContext('2d').getImageData(0, 0, S, S).data;
+      let best = candidates[0], bestScore = -Infinity;
+      for (const cand of candidates) {
+        const x0 = Math.floor(cand.sx * S), y0 = Math.floor(cand.sy * S);
+        const x1 = Math.min(S, Math.ceil((cand.sx + sw) * S));
+        const y1 = Math.min(S, Math.ceil((cand.sy + sh) * S));
+        let cnt = 0, skinCnt = 0, sLum = 0, sLum2 = 0, sR = 0, sG = 0, sB = 0;
+        for (let y = y0; y < y1; y++) {
+          for (let x = x0; x < x1; x++) {
+            const i = (y * S + x) * 4;
+            const r = data[i], g = data[i + 1], b = data[i + 2];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            cnt++; sLum += lum; sLum2 += lum * lum;
+            sR += r; sG += g; sB += b;
+            if (r > g * 0.96 && r > b * 1.05 && lum >= 55 && lum <= 228) skinCnt++;
+          }
+        }
+        if (cnt === 0) continue;
+        const meanL = sLum / cnt;
+        const stdL = Math.sqrt(Math.max(0, sLum2 / cnt - meanL * meanL));
+        const warmBias = (sR - sB) / cnt;
+        const score = (skinCnt / cnt) * 100 + warmBias * 0.25 - stdL * 0.55;
+        if (score > bestScore) { bestScore = score; best = cand; }
+      }
+      return { sx: best.sx, sy: best.sy, sw, sh };
+    }
+  } catch (_) { /* fallback below */ }
+
+  return { sx: candidates[0].sx, sy: candidates[0].sy, sw, sh };
+}
+
 removeImgBtn?.addEventListener('click', (e) => {
   e.stopPropagation();
   clearCurrentImage();
@@ -569,6 +769,7 @@ removeImgBtn?.addEventListener('click', (e) => {
 
 function clearCurrentImage() {
   previewImg.src = '';
+  lastSuggestedSkinRect = null;
   uploadIdle.classList.remove('hidden');
   uploadPreview.classList.add('hidden');
   detectBanner.classList.add('hidden');
@@ -640,34 +841,87 @@ roiBox?.addEventListener('pointermove', (e) => {
   if (heatmapEnabled) scheduleHeatmapRender();
 });
 
+function roiFromUnetMask(segData) {
+  if (!segData?.mask256) return null;
+  const { mask256, padX, padY, newW, newH } = segData;
+  // Find the largest 4-connected foreground component so stray pixels in the
+  // upper lid or eyelash area do not stretch the bounding box.
+  const visited = new Uint8Array(65536);
+  const queue = new Int32Array(65536);
+  let bestPixels = null;
+  let bestCount = 0;
+
+  for (let y = padY; y < padY + newH; y++) {
+    for (let x = padX; x < padX + newW; x++) {
+      const start = y * 256 + x;
+      if (!mask256[start] || visited[start]) continue;
+      let head = 0, tail = 0;
+      queue[tail++] = start;
+      visited[start] = 1;
+      const comp = [];
+      while (head < tail) {
+        const cur = queue[head++];
+        comp.push(cur);
+        const cx = cur % 256;
+        const cy = (cur / 256) | 0;
+        const neighbors = [
+          cx > padX ? cur - 1 : -1,
+          cx + 1 < padX + newW ? cur + 1 : -1,
+          cy > padY ? cur - 256 : -1,
+          cy + 1 < padY + newH ? cur + 256 : -1,
+        ];
+        for (let k = 0; k < 4; k++) {
+          const nb = neighbors[k];
+          if (nb >= 0 && mask256[nb] && !visited[nb]) {
+            visited[nb] = 1;
+            queue[tail++] = nb;
+          }
+        }
+      }
+      if (comp.length > bestCount) {
+        bestCount = comp.length;
+        bestPixels = comp;
+      }
+    }
+  }
+
+  if (!bestPixels || bestCount === 0) return null;
+  let minX = newW, minY = newH, maxX = -1, maxY = -1;
+  for (let i = 0; i < bestPixels.length; i++) {
+    const idx = bestPixels[i];
+    const rx = (idx % 256) - padX;
+    const ry = ((idx / 256) | 0) - padY;
+    if (rx < minX) minX = rx;
+    if (rx > maxX) maxX = rx;
+    if (ry < minY) minY = ry;
+    if (ry > maxY) maxY = ry;
+  }
+  if (maxX < minX || maxY < minY) return null;
+  const x = clamp(minX / newW, 0, 1 - MIN_ROI_SIZE);
+  const y = clamp(minY / newH, 0, 1 - MIN_ROI_SIZE);
+  const w = clamp((maxX - minX + 1) / newW, MIN_ROI_SIZE, 1 - x);
+  const h = clamp((maxY - minY + 1) / newH, MIN_ROI_SIZE, 1 - y);
+  return { x, y, w, h };
+}
+
 function setRoiMode(manual) {
   isManualRoi = Boolean(manual);
   if (manualRoiBtn) manualRoiBtn.setAttribute('aria-pressed', String(isManualRoi));
   if (manualRoiLabel) manualRoiLabel.textContent = isManualRoi ? 'Auto ROI' : 'Manual ROI';
+  roiBox?.classList.remove('hidden');
+  if (heatmapToggleBtn) heatmapToggleBtn.disabled = false;
   if (isManualRoi) {
-    roiBox?.classList.remove('hidden');
     if (roiBoxLabel) roiBoxLabel.textContent = 'MANUAL ROI';
-    if (heatmapToggleBtn) heatmapToggleBtn.disabled = false;
-    applyRoiBoxStyles();
-    evaluateRoiQualityOnly();
   } else {
-    if (lastDetection?.type === 'eye' && !activeApprovedSample) {
-      roiBox?.classList.add('hidden');
-      if (!lastSegMaskData?.reliable) {
-        heatmapEnabled = false;
-        heatmapCanvas?.classList.add('hidden');
-        heatmapToggleBtn?.setAttribute('aria-pressed', 'false');
-        if (heatmapToggleBtn) heatmapToggleBtn.disabled = true;
-      }
-      applyRoiBoxStyles();
-    } else {
-      roi = autoSavedRoi ? { ...autoSavedRoi } : { ...DEFAULT_ROI };
-      roiBox?.classList.remove('hidden');
-      if (roiBoxLabel) roiBoxLabel.textContent = activeApprovedSample ? 'ROI' : 'AUTO ROI';
-      applyRoiBoxStyles();
-      evaluateRoiQualityOnly();
+    roi = autoSavedRoi ? { ...autoSavedRoi } : { ...DEFAULT_ROI };
+    if (roiBoxLabel) {
+      if (activeApprovedSample) roiBoxLabel.textContent = 'ROI';
+      else if (lastDetection?.type === 'eye') roiBoxLabel.textContent = lastSegMaskData?.reliable ? 'AUTO ROI (U-Net)' : 'APPROX. ROI';
+      else roiBoxLabel.textContent = 'AUTO ROI';
     }
   }
+  applyRoiBoxStyles();
+  evaluateRoiQualityOnly();
   if (heatmapEnabled) scheduleHeatmapRender();
 }
 
@@ -713,8 +967,25 @@ function applyRoiBoxStyles() {
     roiReadout?.classList.add('hidden');
   } else {
     roiReadout?.classList.remove('hidden');
-    const prefix = isManualRoi ? 'Manual Focus' : (activeApprovedSample ? 'Annotated Focus' : 'Auto Focus');
+    const isApprox = !isManualRoi && !activeApprovedSample && lastDetection?.type === 'eye' && !lastSegMaskData?.reliable;
+    const prefix = isManualRoi ? 'Manual Focus' : (activeApprovedSample ? 'Annotated Focus' : (isApprox ? 'Approximate Focus' : 'Auto Focus'));
     roiReadout.textContent = `${prefix}: ${Math.round(roi.w * 100)}% × ${Math.round(roi.h * 100)}%`;
+  }
+  if (!activeApprovedSample) {
+    if (hasImage && lastDetection?.valid && lastDetection?.type === 'nail') {
+      const sr = getSurroundingSkinRect(roi);
+      if (sr && skinRoiBox) {
+        skinRoiBox.style.left = `${(sr.sx * 100).toFixed(2)}%`;
+        skinRoiBox.style.top = `${(sr.sy * 100).toFixed(2)}%`;
+        skinRoiBox.style.width = `${(sr.sw * 100).toFixed(2)}%`;
+        skinRoiBox.style.height = `${(sr.sh * 100).toFixed(2)}%`;
+        skinRoiBox.classList.remove('hidden');
+      } else {
+        skinRoiBox?.classList.add('hidden');
+      }
+    } else {
+      skinRoiBox?.classList.add('hidden');
+    }
   }
 }
 
@@ -864,6 +1135,17 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
       }
     }
     if (detection.type === 'nail') {
+      if (!activeApprovedSample && !isManualRoi) {
+        detectTitle.textContent = 'Locating Nail Bed…';
+        detectDesc.textContent = 'Running MediaPipe HandLandmarker & precision nail detection…';
+        const refined = await detectNailRoiWithAllModels(previewImg, detection.handPreds, previewImg.naturalWidth || previewImg.width, previewImg.naturalHeight || previewImg.height);
+        if (refined?.roi) {
+          autoSavedRoi = { ...refined.roi };
+          roi = { ...refined.roi };
+          detectTitle.textContent = `Nail Detected (${refined.detector})`;
+          detectDesc.textContent = 'Fingernail & adjacent skin reference localized. Drag or resize anytime.';
+        }
+      }
       roiBox?.classList.remove('hidden');
       if (roiBoxLabel) roiBoxLabel.textContent = isManualRoi ? 'MANUAL ROI' : 'AUTO ROI';
       applyRoiBoxStyles();
@@ -872,45 +1154,53 @@ async function evaluateImageAndQuality(autoSelectSource = false) {
       autoSourceHint.textContent = `Auto-selected: Nail Bed (${detection.modelSource})`;
     } else if (detection.type === 'eye') {
       setSelectedSource('conjunctiva');
-      if (!isManualRoi) {
-        // Hide heuristic rectangular ROI over eyelashes until user switches to Manual ROI
-        roiBox?.classList.add('hidden');
-        applyRoiBoxStyles();
-      }
-      if (unetModel && !activeApprovedSample) {
-        const segRes = await runUnetSegmentation(previewImg);
-        if (segRes?.reliable) {
-          if (heatmapToggleBtn) heatmapToggleBtn.disabled = false;
-          detectTitle.textContent = `Eye Detected (Experimental U-Net ${activeUnetVersion || ''} Mask)`;
-          detectDesc.textContent = `Translucent experimental conjunctiva mask shown (coverage ${segRes.coveragePct.toFixed(1)}%, max prob ${segRes.maxProb.toFixed(2)}). Use Manual ROI for non-diagnostic colour sampling.`;
-          autoSourceHint.textContent = `Auto-detected: Eye Region (Experimental U-Net ${activeUnetVersion || ''} · ${detection.modelSource})`;
+      roiBox?.classList.remove('hidden');
+      if (heatmapToggleBtn) heatmapToggleBtn.disabled = false;
+      if (!activeApprovedSample) {
+        const segRes = unetModel ? await runUnetSegmentation(previewImg) : null;
+        const unetBox = segRes?.reliable ? roiFromUnetMask(segRes) : null;
+        // Reject upper-eyelash/upper-lid false masks: lower conjunctiva must not start above 0.40 or span > 0.38
+        const unetLowerValid = Boolean(
+          unetBox &&
+          unetBox.y >= 0.40 &&
+          (unetBox.y + unetBox.h * 0.5) >= 0.48 &&
+          unetBox.h <= 0.38
+        );
+        if (segRes?.reliable && unetLowerValid) {
+          autoSavedRoi = unetBox;
+          if (!isManualRoi) roi = { ...unetBox };
+          if (roiBoxLabel) roiBoxLabel.textContent = isManualRoi ? 'MANUAL ROI' : 'AUTO ROI (U-Net)';
+          applyRoiBoxStyles();
+          detectTitle.textContent = `Eye Detected (U-Net ${activeUnetVersion || ''} ROI)`;
+          detectDesc.textContent = 'Experimental conjunctiva region selected. Drag or resize the box anytime.';
+          autoSourceHint.textContent = `Auto-detected: Eye Region (U-Net ${activeUnetVersion || ''})`;
         } else {
+          let refinedEyeHit = null;
           if (!isManualRoi) {
-            heatmapEnabled = false;
-            heatmapCanvas?.classList.add('hidden');
-            heatmapToggleBtn?.setAttribute('aria-pressed', 'false');
-            if (heatmapToggleBtn) heatmapToggleBtn.disabled = true;
+            detectTitle.textContent = 'Locating Lower Eyelid…';
+            detectDesc.textContent = 'Running MediaPipe FaceLandmarker & lower-eyelid detection…';
+            refinedEyeHit = await detectLowerEyelidWithFaceLandmarker(previewImg);
+            if (!refinedEyeHit && previewImg.src) {
+              refinedEyeHit = await detectEyeConjunctivaWithOwlVit(previewImg);
+            }
+            if (refinedEyeHit?.roi) {
+              autoSavedRoi = { ...refinedEyeHit.roi };
+              roi = { ...refinedEyeHit.roi };
+            }
           }
+          // Use FaceLandmarker, OWL-ViT, or iris-guided heuristic ROI as fallback (keep draggable & resizable)
+          const labelTag = refinedEyeHit?.labelTag || 'APPROX. ROI';
+          if (roiBoxLabel) roiBoxLabel.textContent = isManualRoi ? 'MANUAL ROI' : labelTag;
+          applyRoiBoxStyles();
           segMaskEnabled = false;
           segMaskToggleBtn?.setAttribute('aria-pressed', 'false');
-          renderSegMaskOverlay();
-          detectTitle.textContent = 'Eye Detected — Segmentation Uncertain';
-          detectDesc.textContent = segRes
-            ? `Conjunctiva localization uncertain (U-Net ${activeUnetVersion || ''} coverage ${segRes.coveragePct.toFixed(1)}%, max prob ${segRes.maxProb.toFixed(2)}). Click Manual ROI to select a region for non-diagnostic colour analysis.`
-            : 'Conjunctiva segmentation uncertain; click Manual ROI to select a region for non-diagnostic colour analysis.';
-          autoSourceHint.textContent = `Auto-detected: Eye Region (Segmentation Uncertain · Manual ROI available)`;
+          if (segRes) renderSegMaskOverlay(); else clearSegMaskOverlay();
+          detectTitle.textContent = refinedEyeHit ? `Eye Detected (${refinedEyeHit.detector})` : 'Eye Detected (Lower-Lid ROI)';
+          detectDesc.textContent = refinedEyeHit
+            ? 'Bottom inner eyelid region localized. Drag or resize the box anytime.'
+            : 'Showing an approximate lower-lid focus box you can drag or resize.';
+          autoSourceHint.textContent = refinedEyeHit ? `Auto-detected: ${refinedEyeHit.detector}` : 'Auto-detected: Eye Region (Approximate Fallback ROI)';
         }
-      } else {
-        if (!isManualRoi) {
-          heatmapEnabled = false;
-          heatmapCanvas?.classList.add('hidden');
-          heatmapToggleBtn?.setAttribute('aria-pressed', 'false');
-          if (heatmapToggleBtn) heatmapToggleBtn.disabled = true;
-        }
-        clearSegMaskOverlay();
-        detectTitle.textContent = 'Eye Detected — Manual Segmentation Required';
-        detectDesc.textContent = 'U-Net segmentation unavailable; click Manual ROI to select a region for non-diagnostic colour analysis.';
-        autoSourceHint.textContent = `Auto-detected: Eye Region (Manual ROI available)`;
       }
     }
     if (detection.type === 'nail') clearSegMaskOverlay();
@@ -985,46 +1275,483 @@ function roiFromLandmark(pt, natW, natH, boxFrac = 0.22) {
 }
 
 function suggestConjunctivaRoi(imgEl, faceEyeRoi) {
-  if (faceEyeRoi) {
-    // BlazeFace landmarks[0] targets eyeball/pupil center, NOT pulled lower conjunctiva;
-    // shift downward toward lower lid and flag localization as uncertain.
-    return {
-      roi: {
-        x: faceEyeRoi.x,
-        y: clamp(faceEyeRoi.y + faceEyeRoi.h * 0.45, 0, 1 - faceEyeRoi.h * 0.6),
-        w: faceEyeRoi.w,
-        h: clamp(faceEyeRoi.h * 0.55, MIN_ROI_SIZE, 0.25),
-      },
-      conjunctivaLocalized: false,
-    };
-  }
+  // Search for reddish lower-eyelid conjunctiva pixels first.
+  // If BlazeFace detected an eye landmark, search just below the eye center
+  // instead of returning the upper/middle eyeball box directly.
   try {
     const S = 96;
     const c = document.createElement('canvas');
     c.width = S; c.height = S;
     c.getContext('2d').drawImage(imgEl, 0, 0, S, S);
     const data = c.getContext('2d').getImageData(0, 0, S, S).data;
-    let sumX = 0, sumY = 0, cnt = 0;
-    for (let y = Math.floor(S * 0.50); y < Math.floor(S * 0.90); y++) {
-      for (let x = Math.floor(S * 0.18); x < Math.floor(S * 0.82); x++) {
-        const i = (y * S + x) * 4;
-        const r = data[i], g = data[i + 1], b = data[i + 2];
-        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        if (r > g + 18 && r > b + 22 && lum >= 50 && lum <= 220) {
-          sumX += x / S; sumY += y / S; cnt++;
+
+    // For close-up eye photos (no faceEyeRoi), locate the dark iris/pupil first
+    // so we strictly search BELOW the iris (never on the upper eyelashes).
+    let irisX = null, irisY = null;
+    if (!faceEyeRoi) {
+      let minIrisLum = 95;
+      const iWin = 12;
+      for (let y0 = Math.floor(S * 0.16); y0 <= Math.floor(S * 0.58) - iWin; y0 += 3) {
+        for (let x0 = Math.floor(S * 0.18); x0 <= Math.floor(S * 0.82) - iWin; x0 += 3) {
+          let sLum = 0, darkC = 0;
+          const n = iWin * iWin;
+          for (let y = y0; y < y0 + iWin; y++) {
+            for (let x = x0; x < x0 + iWin; x++) {
+              const i = (y * S + x) * 4;
+              const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+              sLum += lum;
+              if (lum < 85) darkC++;
+            }
+          }
+          const mLum = sLum / n;
+          if (darkC >= n * 0.45 && mLum < minIrisLum) {
+            minIrisLum = mLum;
+            irisX = (x0 + iWin / 2) / S;
+            irisY = (y0 + iWin / 2) / S;
+          }
         }
       }
     }
-    if (cnt >= 80) {
-      const cx = clamp(sumX / cnt, 0.22, 0.78), cy = clamp(sumY / cnt, 0.52, 0.86);
-      const w = 0.44, h = 0.22;
+
+    const x0Frac = faceEyeRoi
+      ? clamp(faceEyeRoi.x - faceEyeRoi.w * 0.25, 0.08, 0.70)
+      : (irisX !== null ? clamp(irisX - 0.28, 0.08, 0.65) : 0.16);
+    const x1Frac = faceEyeRoi
+      ? clamp(faceEyeRoi.x + faceEyeRoi.w * 1.25, x0Frac + 0.15, 0.92)
+      : (irisX !== null ? clamp(irisX + 0.28, x0Frac + 0.20, 0.92) : 0.84);
+    const eyeCenterY = faceEyeRoi ? (faceEyeRoi.y + faceEyeRoi.h * 0.5) : (irisY !== null ? irisY : 0.45);
+    const y0Frac = faceEyeRoi
+      ? clamp(eyeCenterY + 0.05, 0.30, 0.82)
+      : (irisY !== null ? clamp(irisY + 0.07, 0.44, 0.78) : 0.52);
+    const y1Frac = faceEyeRoi ? clamp(faceEyeRoi.y + faceEyeRoi.h * 1.25, y0Frac + 0.12, 0.94) : 0.92;
+
+    // Sliding horizontal window (14x7 on 96x96) scoring pink/red lower conjunctiva
+    // positioned immediately below dark iris / white sclera (never upper eyelashes).
+    const winW = 14, winH = 7;
+    const minX = Math.floor(S * x0Frac), maxX = Math.floor(S * x1Frac);
+    const minY = Math.floor(S * y0Frac), maxY = Math.floor(S * y1Frac);
+    let bestScore = -Infinity, bestX = null, bestY = null;
+    for (let y0 = minY; y0 <= maxY - winH; y0 += 2) {
+      for (let x0 = minX; x0 <= maxX - winW; x0 += 3) {
+        let pinkCnt = 0, darkCnt = 0, erySum = 0;
+        const n = winW * winH;
+        for (let y = y0; y < y0 + winH; y++) {
+          for (let x = x0; x < x0 + winW; x++) {
+            const i = (y * S + x) * 4;
+            const r = data[i], g = data[i + 1], b = data[i + 2];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (lum < 45) darkCnt++;
+            if (r > g + 12 && r > b + 14 && lum >= 50 && lum <= 225) {
+              pinkCnt++;
+              erySum += (r - g) + 0.5 * (r - b);
+            }
+          }
+        }
+        // Reject dark eyelash/eyebrow patches and low-redness windows
+        if (darkCnt > n * 0.18 || pinkCnt < n * 0.45) continue;
+        // Check for white sclera or dark iris just above the candidate window
+        let eyeAboveCnt = 0, aboveCnt = 0;
+        const ay0 = Math.max(0, y0 - 12), ay1 = Math.max(0, y0 - 1);
+        for (let y = ay0; y < ay1; y++) {
+          for (let x = x0; x < x0 + winW; x++) {
+            const i = (y * S + x) * 4;
+            const r = data[i], g = data[i + 1], b = data[i + 2];
+            const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            const maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+            const sat = (maxC - minC) / (maxC || 1);
+            aboveCnt++;
+            if ((r > 155 && g > 150 && b > 145 && sat < 0.22) || lum < 65) eyeAboveCnt++;
+          }
+        }
+        const eyeAboveBonus = aboveCnt > 0 ? (eyeAboveCnt / aboveCnt) * 55 : 0;
+        const score = (pinkCnt / n) * 50 + (erySum / n) * 1.1 + eyeAboveBonus - (darkCnt / n) * 40;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = (x0 + winW / 2) / S;
+          bestY = (y0 + winH / 2) / S;
+        }
+      }
+    }
+    if (bestX !== null && bestY !== null) {
+      const w = faceEyeRoi ? clamp(faceEyeRoi.w * 1.05, 0.16, 0.40) : 0.38;
+      const h = faceEyeRoi ? clamp(faceEyeRoi.h * 0.55, MIN_ROI_SIZE, 0.20) : 0.18;
+      const cx = clamp(bestX, w / 2 + 0.04, 1 - w / 2 - 0.04);
+      const cy = clamp(bestY, Math.max(y0Frac, h / 2 + 0.04), 1 - h / 2 - 0.04);
       return {
         roi: { x: clamp(cx - w / 2, 0, 1 - w), y: clamp(cy - h / 2, 0, 1 - h), w, h },
         conjunctivaLocalized: true,
       };
     }
   } catch (_) { /* ignore */ }
+
+  if (faceEyeRoi) {
+    // Fallback below the pupil/eyeball center toward the lower lid
+    const h = clamp(faceEyeRoi.h * 0.55, MIN_ROI_SIZE, 0.22);
+    const y = clamp(faceEyeRoi.y + faceEyeRoi.h * 0.65, 0, 1 - h);
+    return {
+      roi: { x: faceEyeRoi.x, y, w: faceEyeRoi.w, h },
+      conjunctivaLocalized: false,
+    };
+  }
   return { roi: { x: 0.25, y: 0.58, w: 0.50, h: 0.24 }, conjunctivaLocalized: false };
+}
+
+async function detectLowerEyelidWithFaceLandmarker(imgEl) {
+  const fl = mpFaceLandmarker || await loadMediaPipeFaceLandmarker();
+  if (!fl || !imgEl) return null;
+  try {
+    const res = fl.detect(imgEl);
+    const faces = res?.faceLandmarks;
+    if (!Array.isArray(faces) || faces.length === 0) return null;
+    const lm = faces[0];
+    // Anatomical lower-eyelid contour indices for left and right eyes in MediaPipe FaceMesh
+    const eyeContours = [
+      { upper: [159, 158, 160], lower: [33, 7, 163, 144, 145, 153, 154, 155, 133] },
+      { upper: [386, 385, 387], lower: [362, 382, 381, 380, 374, 373, 390, 249, 263] },
+    ];
+    const boxes = [];
+    for (const ec of eyeContours) {
+      const pts = ec.lower.map(i => lm[i]).filter(Boolean);
+      const uPts = ec.upper.map(i => lm[i]).filter(Boolean);
+      if (pts.length < 4 || uPts.length === 0) continue;
+      const minX = Math.min(...pts.map(p => p.x));
+      const maxX = Math.max(...pts.map(p => p.x));
+      const minY = Math.min(...pts.map(p => p.y));
+      const maxY = Math.max(...pts.map(p => p.y));
+      const upperY = uPts.reduce((s, p) => s + p.y, 0) / uPts.length;
+      const eyeH = Math.max(0.03, maxY - upperY);
+      // Center ROI directly on the lower eyelid / pulled-down conjunctiva (below upper lid)
+      const w = clamp((maxX - minX) * 0.95, MIN_ROI_SIZE, 0.42);
+      const h = clamp(eyeH * 0.75, MIN_ROI_SIZE, 0.22);
+      const x = clamp((minX + maxX) * 0.5 - w * 0.5, 0.02, 0.98 - w);
+      const y = clamp(minY + eyeH * 0.08, 0.02, 0.98 - h);
+      boxes.push({ x, y, w, h });
+    }
+    if (boxes.length === 0) return null;
+    if (boxes.length === 1) {
+      return { roi: boxes[0], detector: 'MediaPipe FaceLandmarker', labelTag: 'AUTO ROI (FaceMesh)' };
+    }
+    // Pick the eye whose lower-eyelid box has stronger conjunctival redness (e.g., pulled-down lid)
+    const S = 96;
+    const c = document.createElement('canvas');
+    c.width = S; c.height = S;
+    c.getContext('2d').drawImage(imgEl, 0, 0, S, S);
+    const data = c.getContext('2d').getImageData(0, 0, S, S).data;
+    let bestBox = boxes[0], bestRed = -Infinity;
+    for (const b of boxes) {
+      const x0 = Math.floor(b.x * S), y0 = Math.floor(b.y * S);
+      const x1 = Math.min(S, Math.ceil((b.x + b.w) * S)), y1 = Math.min(S, Math.ceil((b.y + b.h) * S));
+      let s = 0, cnt = 0;
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const i = (y * S + x) * 4;
+          s += (data[i] - data[i + 1]) + 0.5 * (data[i] - data[i + 2]);
+          cnt++;
+        }
+      }
+      const avg = cnt > 0 ? s / cnt : -Infinity;
+      if (avg > bestRed) { bestRed = avg; bestBox = b; }
+    }
+    return { roi: bestBox, detector: 'MediaPipe FaceLandmarker', labelTag: 'AUTO ROI (FaceMesh)' };
+  } catch (e) {
+    console.warn('FaceLandmarker detect failed:', e);
+    return null;
+  }
+}
+
+async function detectEyeConjunctivaWithOwlVit(imgEl) {
+  if (!imgEl?.src) return null;
+  const owl = owlVitDetector || await loadOwlVitDetector();
+  if (!owl) return null;
+  const natW = imgEl.naturalWidth || imgEl.width;
+  const natH = imgEl.naturalHeight || imgEl.height;
+  if (!natW || !natH) return null;
+  try {
+    const preds = await owl(imgEl.src, ['lower eyelid', 'inner eyelid', 'human eye']);
+    if (!Array.isArray(preds) || preds.length === 0) return null;
+    const toNorm = (b) => {
+      const isPx = b.xmax > 1.05 || b.ymax > 1.05;
+      const x0 = clamp(isPx ? b.xmin / natW : b.xmin, 0.01, 0.95);
+      const y0 = clamp(isPx ? b.ymin / natH : b.ymin, 0.01, 0.95);
+      const x1 = clamp(isPx ? b.xmax / natW : b.xmax, x0 + MIN_ROI_SIZE, 0.99);
+      const y1 = clamp(isPx ? b.ymax / natH : b.ymax, y0 + MIN_ROI_SIZE, 0.99);
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    };
+    const lidHits = preds
+      .filter(p => (p.label === 'lower eyelid' || p.label === 'inner eyelid') && p.score >= 0.06)
+      .map(p => ({ ...p, norm: toNorm(p.box) }))
+      .filter(p => (p.norm.y + p.norm.h * 0.5) >= 0.45)
+      .sort((a, b) => b.score - a.score);
+    if (lidHits.length > 0) {
+      return { roi: lidHits[0].norm, detector: 'OWL-ViT Lower Eyelid', labelTag: 'AUTO ROI (OWL-ViT)' };
+    }
+    const eyeHits = preds.filter(p => p.label === 'human eye' && p.score >= 0.08).sort((a, b) => b.score - a.score);
+    if (eyeHits.length > 0) {
+      const eb = toNorm(eyeHits[0].box);
+      const lowerHalf = { x: eb.x, y: clamp(eb.y + eb.h * 0.45, 0, 0.90), w: eb.w, h: clamp(eb.h * 0.55, MIN_ROI_SIZE, 0.55) };
+      const loc = suggestConjunctivaRoi(imgEl, lowerHalf);
+      return { roi: loc.roi, detector: 'OWL-ViT Eye + Lower-Lid Scan', labelTag: 'AUTO ROI (OWL-ViT)' };
+    }
+  } catch (e) { console.warn('OWL-ViT eye detect failed:', e); }
+  return null;
+}
+
+function extractHandNailCandidates(handPreds, natW, natH) {
+  if (!Array.isArray(handPreds) || handPreds.length === 0 || !natW || !natH) {
+    return { candidates: [], palmCenter: null };
+  }
+  const ann = handPreds[0].annotations || {};
+  const fingerKeys = ['indexFinger', 'middleFinger', 'ringFinger', 'thumb', 'pinky'];
+  const candidates = [];
+  const palmPts = [];
+  if (ann.palmBase?.[0]) palmPts.push(ann.palmBase[0]);
+
+  for (const key of fingerKeys) {
+    const f = ann[key];
+    if (!Array.isArray(f) || f.length < 4) continue;
+    if (f[0]) palmPts.push(f[0]);
+    const p2 = f[2], p3 = f[3];
+    // Nail bed sits just proximal to the fingertip along the distal phalanx
+    const nx = clamp((0.35 * p2[0] + 0.65 * p3[0]) / natW, 0.04, 0.96);
+    const ny = clamp((0.35 * p2[1] + 0.65 * p3[1]) / natH, 0.04, 0.96);
+    candidates.push({ x: nx, y: ny, finger: key });
+  }
+
+  let palmCenter = null;
+  if (palmPts.length > 0) {
+    const px = palmPts.reduce((s, p) => s + p[0], 0) / palmPts.length / natW;
+    const py = palmPts.reduce((s, p) => s + p[1], 0) / palmPts.length / natH;
+    palmCenter = { x: clamp(px, 0, 1), y: clamp(py, 0, 1) };
+  }
+  return { candidates, palmCenter };
+}
+
+function extractMediaPipeNailCandidates(mpRes) {
+  const hands = mpRes?.landmarks;
+  if (!Array.isArray(hands) || hands.length === 0) return { candidates: [], palmCenter: null };
+  const fingerDefs = [
+    { name: 'index', mcp: 5, pip: 6, dip: 7, tip: 8 },
+    { name: 'middle', mcp: 9, pip: 10, dip: 11, tip: 12 },
+    { name: 'ring', mcp: 13, pip: 14, dip: 15, tip: 16 },
+    { name: 'thumb', mcp: 1, pip: 2, dip: 3, tip: 4 },
+    { name: 'pinky', mcp: 17, pip: 18, dip: 19, tip: 20 },
+  ];
+  const candidates = [];
+  const palmPts = [];
+  for (const lm of hands) {
+    for (const idx of [0, 5, 9, 13, 17]) {
+      if (lm[idx]) palmPts.push(lm[idx]);
+    }
+    for (const f of fingerDefs) {
+      const pMcp = lm[f.mcp], pPip = lm[f.pip], pDip = lm[f.dip], pTip = lm[f.tip];
+      if (!pPip || !pDip || !pTip) continue;
+      const nx = clamp(0.35 * pDip.x + 0.65 * pTip.x, 0.03, 0.97);
+      const ny = clamp(0.35 * pDip.y + 0.65 * pTip.y, 0.03, 0.97);
+      const sx = clamp(0.68 * pPip.x + 0.32 * pDip.x, 0.03, 0.93);
+      const sy = clamp(0.68 * pPip.y + 0.32 * pDip.y, 0.03, 0.93);
+      const px = pMcp ? clamp(0.75 * pPip.x + 0.25 * pMcp.x, 0.03, 0.93) : sx;
+      const py = pMcp ? clamp(0.75 * pPip.y + 0.25 * pMcp.y, 0.03, 0.93) : sy;
+      const segLen = Math.hypot(pTip.x - pDip.x, pTip.y - pDip.y);
+      const boxSize = clamp(segLen * 1.15, 0.05, 0.16);
+      candidates.push({
+        x: nx, y: ny, finger: f.name, boxSize,
+        skinRect: { sx: clamp(sx - 0.035, 0.01, 0.92), sy: clamp(sy - 0.035, 0.01, 0.92), sw: 0.07, sh: 0.07 },
+        proximalSkinRect: { sx: clamp(px - 0.035, 0.01, 0.92), sy: clamp(py - 0.035, 0.01, 0.92), sw: 0.07, sh: 0.07 },
+      });
+    }
+  }
+  let palmCenter = null;
+  if (palmPts.length > 0) {
+    palmCenter = {
+      x: palmPts.reduce((s, p) => s + p.x, 0) / palmPts.length,
+      y: palmPts.reduce((s, p) => s + p.y, 0) / palmPts.length,
+    };
+  }
+  return { candidates, palmCenter };
+}
+
+async function detectNailRoiWithAllModels(imgEl, handPreds, natW, natH) {
+  lastSuggestedSkinRect = null;
+
+  // 1. MediaPipe HandLandmarker (supports dorsal fingernail views & partial hands)
+  const mp = mpHandLandmarker || await loadMediaPipeHandLandmarker();
+  if (mp) {
+    try {
+      const mpRes = mp.detect(imgEl);
+      const mpInfo = extractMediaPipeNailCandidates(mpRes);
+      if (mpInfo.candidates.length > 0) {
+        const roiBoxOut = suggestNailRoi(imgEl, mpInfo);
+        // Match chosen nail ROI to nearest finger candidate for exact PIP-DIP skin reference
+        let bestCand = mpInfo.candidates[0], bestD = Infinity;
+        const rcx = roiBoxOut.x + roiBoxOut.w * 0.5, rcy = roiBoxOut.y + roiBoxOut.h * 0.5;
+        for (const c of mpInfo.candidates) {
+          const d = Math.hypot(c.x - rcx, c.y - rcy);
+          if (d < bestD) { bestD = d; bestCand = c; }
+        }
+        const sz = bestCand.boxSize || 0.08;
+        const refined = {
+          x: clamp(rcx - sz / 2, 0.01, 1 - sz - 0.01),
+          y: clamp(rcy - sz / 2, 0.01, 1 - sz - 0.01),
+          w: sz, h: sz,
+        };
+        if (bestCand.skinRect && !rectsOverlap(bestCand.skinRect, refined, 0.025)) {
+          lastSuggestedSkinRect = bestCand.skinRect;
+        } else if (bestCand.proximalSkinRect && !rectsOverlap(bestCand.proximalSkinRect, refined, 0.025)) {
+          lastSuggestedSkinRect = bestCand.proximalSkinRect;
+        }
+        return { roi: refined, detector: 'MediaPipe HandLandmarker' };
+      }
+    } catch (e) { console.warn('MediaPipe detect failed:', e); }
+  }
+
+  // 2. Legacy Handpose landmarks fallback
+  const handConf = handPreds?.length > 0 ? (handPreds[0].handInViewConfidence ?? 1) : 0;
+  if (handConf >= 0.50) {
+    const handInfo = extractHandNailCandidates(handPreds, natW, natH);
+    if (handInfo.candidates.length > 0) {
+      return { roi: suggestNailRoi(imgEl, handInfo), detector: 'Handpose Landmarks' };
+    }
+  }
+
+  // 3. OWL-ViT Zero-Shot Object Detector for close-up nail macro photos
+  if (imgEl.src) {
+    const owl = owlVitDetector || await loadOwlVitDetector();
+    if (owl) {
+      try {
+        const preds = await owl(imgEl.src, ['a human fingernail', 'a nail bed', 'a human finger']);
+        if (Array.isArray(preds) && preds.length > 0) {
+          const toNorm = (b) => {
+            const isPx = b.xmax > 1.05 || b.ymax > 1.05;
+            const x0 = clamp(isPx ? b.xmin / natW : b.xmin, 0.01, 0.95);
+            const y0 = clamp(isPx ? b.ymin / natH : b.ymin, 0.01, 0.95);
+            const x1 = clamp(isPx ? b.xmax / natW : b.xmax, x0 + MIN_ROI_SIZE, 0.99);
+            const y1 = clamp(isPx ? b.ymax / natH : b.ymax, y0 + MIN_ROI_SIZE, 0.99);
+            return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+          };
+          const nailHits = preds
+            .filter(p => (p.label === 'a human fingernail' || p.label === 'a nail bed') && p.score >= 0.06)
+            .sort((a, b) => b.score - a.score);
+          if (nailHits.length > 0) {
+            return { roi: toNorm(nailHits[0].box), detector: 'OWL-ViT Nail Detector' };
+          }
+          const fingerHits = preds.filter(p => p.label === 'a human finger' && p.score >= 0.08).sort((a, b) => b.score - a.score);
+          if (fingerHits.length > 0) {
+            const fb = toNorm(fingerHits[0].box);
+            const fingerInfo = {
+              candidates: [{ x: fb.x + fb.w * 0.5, y: fb.y + fb.h * 0.25, finger: 'owlvit_finger' }],
+              palmCenter: null,
+            };
+            return { roi: suggestNailRoi(imgEl, fingerInfo), detector: 'OWL-ViT Finger + Nail Scan' };
+          }
+        }
+      } catch (e) { console.warn('OWL-ViT detect failed:', e); }
+    }
+  }
+
+  // 4. Heuristic contrast fallback
+  return { roi: suggestNailRoi(imgEl, { candidates: [], palmCenter: null }), detector: 'Nail Contrast Fallback' };
+}
+
+function suggestNailRoi(imgEl, handInfo) {
+  const candidates = handInfo?.candidates || [];
+  const palmCenter = handInfo?.palmCenter || null;
+  try {
+    const S = 128;
+    const c = document.createElement('canvas');
+    c.width = S; c.height = S;
+    c.getContext('2d').drawImage(imgEl, 0, 0, S, S);
+    const data = c.getContext('2d').getImageData(0, 0, S, S).data;
+    const win = 10; // ~7.8% of image, matching annotated nail-bed scale
+
+    const scoreWindow = (x0, y0) => {
+      let sLum = 0, sLum2 = 0, warmCnt = 0, pinkSum = 0;
+      const n = win * win;
+      for (let y = y0; y < y0 + win; y++) {
+        for (let x = x0; x < x0 + win; x++) {
+          const i = (y * S + x) * 4;
+          const r = data[i], g = data[i + 1], b = data[i + 2];
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          sLum += lum; sLum2 += lum * lum;
+          if (r >= g * 0.90 && r >= b * 0.92 && (r - b) >= 4 && lum >= 80 && lum <= 242) {
+            warmCnt++;
+            pinkSum += Math.max(0, r - g);
+          }
+        }
+      }
+      if (warmCnt < n * 0.65) return -Infinity;
+      const meanLum = sLum / n;
+      const stdLum = Math.sqrt(Math.max(0, sLum2 / n - meanLum * meanLum));
+
+      // Measure contrast against a 3px outer ring to reject flat uniform palm skin
+      let ringLum = 0, ringCnt = 0;
+      const rx0 = Math.max(0, x0 - 4), ry0 = Math.max(0, y0 - 4);
+      const rx1 = Math.min(S, x0 + win + 4), ry1 = Math.min(S, y0 + win + 4);
+      for (let y = ry0; y < ry1; y++) {
+        for (let x = rx0; x < rx1; x++) {
+          if (x >= x0 && x < x0 + win && y >= y0 && y < y0 + win) continue;
+          const i = (y * S + x) * 4;
+          ringLum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          ringCnt++;
+        }
+      }
+      const outerLum = ringCnt > 0 ? ringLum / ringCnt : meanLum;
+      const borderContrast = Math.abs(meanLum - outerLum);
+      const brighterBonus = meanLum > outerLum + 2 ? Math.min(25, (meanLum - outerLum) * 1.4) : -12;
+
+      const cx = (x0 + win / 2) / S, cy = (y0 + win / 2) / S;
+      let palmPenalty = 0;
+      if (palmCenter) {
+        const dPalm = Math.hypot(cx - palmCenter.x, cy - palmCenter.y);
+        if (dPalm < 0.18) palmPenalty = (0.18 - dPalm) * 180;
+      }
+      return (warmCnt / n) * 45 + meanLum * 0.22 + (pinkSum / n) * 0.35 + borderContrast * 0.65 + brighterBonus - stdLum * 0.55 - palmPenalty;
+    };
+
+    let bestScore = -Infinity, bestX = null, bestY = null;
+    if (candidates.length > 0) {
+      for (const cand of candidates) {
+        const minX = Math.max(0, Math.floor(S * (cand.x - 0.06)));
+        const maxX = Math.min(S, Math.floor(S * (cand.x + 0.06)));
+        const minY = Math.max(0, Math.floor(S * (cand.y - 0.06)));
+        const maxY = Math.min(S, Math.floor(S * (cand.y + 0.06)));
+        for (let y0 = minY; y0 <= maxY - win; y0 += 2) {
+          for (let x0 = minX; x0 <= maxX - win; x0 += 2) {
+            const sc = scoreWindow(x0, y0);
+            if (sc > bestScore) {
+              bestScore = sc;
+              bestX = (x0 + win / 2) / S;
+              bestY = (y0 + win / 2) / S;
+            }
+          }
+        }
+      }
+      if (bestX === null) {
+        bestX = candidates[0].x;
+        bestY = candidates[0].y;
+      }
+    } else {
+      for (let y0 = Math.floor(S * 0.10); y0 <= Math.floor(S * 0.90) - win; y0 += 2) {
+        for (let x0 = Math.floor(S * 0.10); x0 <= Math.floor(S * 0.90) - win; x0 += 2) {
+          const sc = scoreWindow(x0, y0);
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestX = (x0 + win / 2) / S;
+            bestY = (y0 + win / 2) / S;
+          }
+        }
+      }
+    }
+
+    if (bestX !== null && bestY !== null) {
+      const w = 0.08, h = 0.08;
+      return { x: clamp(bestX - w / 2, 0.02, 1 - w - 0.02), y: clamp(bestY - h / 2, 0.02, 1 - h - 0.02), w, h };
+    }
+  } catch (_) { /* ignore */ }
+  if (candidates.length > 0) {
+    const w = 0.08, h = 0.08;
+    return { x: clamp(candidates[0].x - w / 2, 0.02, 1 - w - 0.02), y: clamp(candidates[0].y - h / 2, 0.02, 1 - h - 0.02), w, h };
+  }
+  return { x: 0.45, y: 0.40, w: 0.09, h: 0.09 };
 }
 
 async function detectNailOrEyeWithModels(imgEl) {
@@ -1040,9 +1767,9 @@ async function detectNailOrEyeWithModels(imgEl) {
   ]);
 
   const handConf = handPreds.length > 0 ? (handPreds[0].handInViewConfidence ?? 1) : 0;
-  const hasHand = handConf >= 0.65;
-  const handRoi = hasHand && handPreds[0].annotations?.middleFinger?.[3]
-    ? roiFromLandmark(handPreds[0].annotations.middleFinger[3], natW, natH, 0.22) : null;
+  const hasHand = handConf >= 0.50;
+  const handInfo = hasHand ? extractHandNailCandidates(handPreds, natW, natH) : { candidates: [], palmCenter: null };
+  const nailRoi = suggestNailRoi(imgEl, handInfo);
 
   let faceConf = 0;
   if (facePreds.length > 0) {
@@ -1077,7 +1804,7 @@ async function detectNailOrEyeWithModels(imgEl) {
       return { valid: false, type: 'invalid', title: 'Not a Nail or Eye Photo', desc: 'Please upload a fingernail bed or eye photo.' };
     }
     if (nailS >= 0.28 && nailS >= eyeS && nailS > invalidS) {
-      return { valid: true, type: 'nail', modelSource: 'CLIP ViT', suggestedRoi: handRoi, title: 'Nail / Hand Detected', desc: 'Fingernail region verified.' };
+      return { valid: true, type: 'nail', modelSource: 'CLIP ViT', suggestedRoi: nailRoi, handPreds, title: 'Nail / Hand Detected', desc: 'Fingernail region verified.' };
     }
     if (eyeS >= 0.28 && eyeS > nailS && eyeS > invalidS) {
       return { valid: true, type: 'eye', modelSource: 'CLIP ViT', suggestedRoi: eyeRoi, conjunctivaLocalized: eyeLoc.conjunctivaLocalized, title: eyeTitle, desc: eyeDesc };
@@ -1102,7 +1829,7 @@ async function detectNailOrEyeWithModels(imgEl) {
   }
 
   if (hasHand || (mnNail >= 0.10 && mnNail >= mnEye)) {
-    return { valid: true, type: 'nail', modelSource: hasHand ? 'Handpose' : 'MobileNet', suggestedRoi: handRoi, title: 'Nail / Hand Detected', desc: 'Fingernail region verified.' };
+    return { valid: true, type: 'nail', modelSource: hasHand ? 'Handpose' : 'MobileNet', suggestedRoi: nailRoi, handPreds, title: 'Nail / Hand Detected', desc: 'Fingernail region verified.' };
   }
   if (hasFace || mnEye >= 0.08 || hasOcularCloseUpStructure(imgEl)) {
     const src = hasFace ? 'BlazeFace' : (mnEye >= 0.08 ? 'MobileNet' : 'Ocular Fallback');
@@ -1586,6 +2313,43 @@ async function getRawUnconvertedCanvas(imgEl) {
   return canvas;
 }
 
+function getMaskedEyeCanvasFromUnet(imgEl, segData) {
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S; c.height = S;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, S, S);
+  ctx.drawImage(imgEl, segData.padX, segData.padY, segData.newW, segData.newH);
+  const imgData = ctx.getImageData(0, 0, S, S);
+  const d = imgData.data;
+  const m = segData.mask256;
+  for (let i = 0; i < m.length; i++) {
+    if (!m[i]) {
+      const p = i * 4;
+      d[p] = 0; d[p + 1] = 0; d[p + 2] = 0; d[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return c;
+}
+
+function getSurroundingSkinCanvas(roiObj) {
+  const natW = previewImg?.naturalWidth || previewImg?.width;
+  const natH = previewImg?.naturalHeight || previewImg?.height;
+  const sr = getSurroundingSkinRect(roiObj);
+  if (!natW || !natH || !sr) return null;
+
+  const px = Math.max(0, Math.floor(sr.sx * natW));
+  const py = Math.max(0, Math.floor(sr.sy * natH));
+  const pw = Math.max(8, Math.min(natW - px, Math.floor(sr.sw * natW)));
+  const ph = Math.max(8, Math.min(natH - py, Math.floor(sr.sh * natH)));
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 64;
+  c.getContext('2d', { willReadFrequently: true }).drawImage(previewImg, px, py, pw, ph, 0, 0, 64, 64);
+  return c;
+}
+
 /* ── Analyze Button Handler ─────────────────────────────────── */
 analyzeBtn?.addEventListener('click', async () => {
   const readyForSample = activeApprovedSample ? researchModelsReady : (cvModelsReady || researchModelsReady);
@@ -1609,46 +2373,90 @@ analyzeBtn?.addEventListener('click', async () => {
     lastQuality = quality;
 
     let v3Pred = null;
+    let v3MaxZ = 0;
+    let usedNailV4 = false;
+    let nailEnsembleDetails = null;
     let eyePred = null;
     let extractedEyeFeats = null;
     const isEyeSample = Boolean(activeApprovedSample && (activeApprovedSample.modality === 'eye' || activeApprovedSample.source === 'conjunctiva'));
     let featStatus = 'Basic ROI Colorimetry Only';
-    let inferenceInvoked = 'No (blocked by safety/eligibility)';
+    let inferenceInvoked = 'No (model unavailable)';
     let unavailableReason = '';
 
-    if (activeApprovedSample && !isEyeSample && source === 'nail') {
-      if (v3Weights) {
-        const nailCanvas = activeApprovedSample.nail_tlbr ? getAnnotatedCanvas(activeApprovedSample.nail_tlbr, 0.12) : roiCanvas;
-        const skinCanvas = activeApprovedSample.skin_tlbr ? getAnnotatedCanvas(activeApprovedSample.skin_tlbr, 0.10) : null;
-        v3Pred = predictRidgeFromWeights(extractPythonMatchedFeatures(nailCanvas, skinCanvas, 'constancy'), v3Weights);
-        featStatus = '16-d Nail V3 Colorimetry + von Kries (OK)';
-        inferenceInvoked = v3Pred !== null ? 'Yes (Nail V3 Ridge)' : 'No (V3 feature/weight mismatch)';
-        if (v3Pred === null) unavailableReason = 'Nail V3 inference returned null.';
+    if (source === 'nail') {
+      if (v3Weights || nailV4Weights) {
+        let nailCanvas;
+        if (activeApprovedSample?.nail_tlbr) {
+          nailCanvas = getAnnotatedCanvas(activeApprovedSample.nail_tlbr, 0.12);
+        } else {
+          // Trim outer 12% of user nail ROI to reduce cuticle/edge shadow skew (matching training crop)
+          const natW = previewImg.naturalWidth || previewImg.width;
+          const natH = previewImg.naturalHeight || previewImg.height;
+          const padX = roi.w * 0.12, padY = roi.h * 0.12;
+          const t = Math.round((roi.y + padY) * natH), l = Math.round((roi.x + padX) * natW);
+          const b = Math.round((roi.y + roi.h - padY) * natH), r = Math.round((roi.x + roi.w - padX) * natW);
+          nailCanvas = (b > t + 4 && r > l + 4) ? getAnnotatedCanvas([t, l, b, r], 0) : roiCanvas;
+        }
+        let skinCanvas = activeApprovedSample?.skin_tlbr ? getAnnotatedCanvas(activeApprovedSample.skin_tlbr, 0.10) : getSurroundingSkinCanvas(roi);
+        if (!activeApprovedSample && skinCanvas) {
+          const sd = skinCanvas.getContext('2d').getImageData(0, 0, skinCanvas.width, skinCanvas.height).data;
+          let sL = 0;
+          for (let i = 0; i < sd.length; i += 4) sL += 0.299 * sd[i] + 0.587 * sd[i + 1] + 0.114 * sd[i + 2];
+          const meanSkinL = sL / (sd.length / 4);
+          if (meanSkinL < 45 || meanSkinL > 238) skinCanvas = null;
+        }
+        const v3Feats = extractPythonMatchedFeatures(nailCanvas, skinCanvas, 'constancy');
+        const v3Out = v3Weights ? predictRidgeFromWeights(v3Feats, v3Weights) : null;
+        if (v3Weights?.scaler_mean && v3Weights?.scaler_scale) {
+          for (let i = 0; i < v3Feats.length; i++) {
+            const z = Math.abs((v3Feats[i] - (v3Weights.scaler_mean[i] ?? 0)) / (v3Weights.scaler_scale[i] || 1));
+            if (z > v3MaxZ) v3MaxZ = z;
+          }
+        }
+        if (!activeApprovedSample && nailV4Weights) {
+          const v4Out = predictRandomForest(v3Feats, nailV4Weights);
+          const v3Plausible = v3Out !== null && v3Out >= 6.0 && v3Out <= 20.0 && v3MaxZ <= 3.5;
+          usedNailV4 = true;
+          v3Pred = (v4Out !== null && v3Plausible) ? (0.5 * v4Out + 0.5 * v3Out) : (v4Out ?? v3Out);
+          nailEnsembleDetails = { v4Out, v3Out, usedEnsemble: Boolean(v4Out !== null && v3Plausible) };
+          featStatus = nailEnsembleDetails.usedEnsemble
+            ? '16-d Nail V4+V3 Ensemble + von Kries (OK)'
+            : '16-d Nail V4 Colorimetry + von Kries (RF)';
+          inferenceInvoked = v3Pred !== null
+            ? (nailEnsembleDetails.usedEnsemble ? 'Yes (Nail V4 RF + V3 Ridge Ensemble)' : 'Yes (Nail V4 Random Forest)')
+            : 'No (feature/weight mismatch)';
+        } else {
+          usedNailV4 = false;
+          v3Pred = v3Out;
+          nailEnsembleDetails = { v4Out: null, v3Out, usedEnsemble: false };
+          featStatus = activeApprovedSample ? '16-d Nail V3 Colorimetry + von Kries (OK)' : '16-d Nail V3 ROI Colorimetry + von Kries (User Photo)';
+          inferenceInvoked = v3Pred !== null ? 'Yes (Nail V3 Ridge)' : 'No (feature/weight mismatch)';
+        }
+        if (v3Pred === null) unavailableReason = 'Nail inference returned null.';
       } else {
-        unavailableReason = 'Nail V3 weights not loaded.';
+        unavailableReason = 'Nail weights not loaded.';
       }
-    } else if (isEyeSample && source !== 'nail') {
+    } else {
       if (eyeWeights) {
         let eyeCanvas;
-        const box = activeApprovedSample.conjunctiva_tlbr || activeApprovedSample.roi_tlbr;
-        if (box) {
-          eyeCanvas = getAnnotatedCanvas(box, 0);
+        if (activeApprovedSample) {
+          const box = activeApprovedSample.conjunctiva_tlbr || activeApprovedSample.roi_tlbr;
+          eyeCanvas = box ? getAnnotatedCanvas(box, 0) : await getRawUnconvertedCanvas(previewImg);
+          featStatus = '23-d Eye V1 Segmented Colorimetry (OK)';
+        } else if (!isManualRoi && lastSegMaskData?.reliable && lastSegMaskData?.mask256) {
+          eyeCanvas = getMaskedEyeCanvasFromUnet(previewImg, lastSegMaskData);
+          featStatus = '23-d Eye V1 U-Net Masked Colorimetry (User Photo)';
         } else {
-          // Use original full-resolution segmented palpebral image without cropping, resizing, or ICC color conversion
-          eyeCanvas = await getRawUnconvertedCanvas(previewImg);
+          eyeCanvas = roiCanvas;
+          featStatus = '23-d Eye V1 ROI Colorimetry (User Photo)';
         }
         extractedEyeFeats = extractEyeSegmentedFeatures(eyeCanvas);
         eyePred = predictRandomForest(extractedEyeFeats, eyeWeights);
-        featStatus = '23-d Eye V1 Segmented Colorimetry (OK)';
         inferenceInvoked = eyePred !== null ? 'Yes (Eye V1 Random Forest)' : 'No (Eye V1 feature/weight mismatch)';
         if (eyePred === null) unavailableReason = 'Eye V1 inference returned null.';
       } else {
         unavailableReason = 'Eye V1 weights not loaded.';
       }
-    } else if (source !== 'nail') {
-      unavailableReason = 'Arbitrary personal eye upload: CLINICAL_VALIDATED = false and no approved segmented eye sample matched.';
-    } else {
-      unavailableReason = 'Arbitrary personal nail upload: CLINICAL_VALIDATED = false (personal hemoglobin estimation disabled).';
     }
 
     lastResult = {
@@ -1660,11 +2468,14 @@ analyzeBtn?.addEventListener('click', async () => {
       manualRoi: isManualRoi,
       approvedSample: activeApprovedSample,
       v3ResearchOut: v3Pred,
+      v3MaxZ,
+      usedNailV4,
+      nailEnsembleDetails,
       eyeResearchOut: eyePred,
       diagnostics: {
         detectedModality: `${source} (${isManualRoi ? 'Manual ROI' : (lastDetection?.modelSource || 'unknown')})`,
         loadedModels: `Nail V3: ${v3Weights ? 'Loaded' : 'Missing'} | Eye V1: ${eyeWeights ? 'Loaded' : 'Missing'} | U-Net ${activeUnetVersion || '—'}: ${unetModel ? 'Loaded' : 'Missing'}`,
-        sampleEligibility: activeApprovedSample ? `Approved (${isEyeSample ? 'Eye' : 'Nail'}: ${activeApprovedSample.id})` : 'Ineligible (Unvalidated Personal Upload)',
+        sampleEligibility: activeApprovedSample ? `Approved (${isEyeSample ? 'Eye' : 'Nail'}: ${activeApprovedSample.id})` : `User Upload (${source === 'nail' ? 'Nail' : 'Eye'} — Experimental Inference Enabled)`,
         featureExtractionStatus: featStatus,
         unetSegmentationStats: lastSegMaskData
           ? `U-Net ${lastSegMaskData.modelVersion || activeUnetVersion || '—'} | Coverage ${lastSegMaskData.coveragePct.toFixed(2)}% | Max Prob ${lastSegMaskData.maxProb.toFixed(3)} | Mean Prob ${lastSegMaskData.meanProb.toFixed(3)} | ${lastSegMaskData.reliable ? 'Plausible' : 'Unreliable (OOD / scattered)'}`
@@ -1702,33 +2513,94 @@ function renderResults(r) {
 
   if (qualityDetailsSection) qualityDetailsSection.open = false;
 
-  const activePred = r.approvedSample
-    ? (r.source === 'nail' ? r.v3ResearchOut : r.eyeResearchOut)
-    : null;
+  const activePred = r.source === 'nail' ? r.v3ResearchOut : r.eyeResearchOut;
   const activeModelName = r.source === 'nail' ? 'Nail V3 Ridge' : 'Eye V1 Random Forest';
 
-  if (r.approvedSample && activePred !== null && activePred !== undefined) {
-    const est = activePred;
+  const score = r.quality.definedScore;
+  const qualityGrade = score >= 75 ? 'Good' : (score >= 50 ? 'Moderate' : 'Poor');
+  if (qualityStatusPill) qualityStatusPill.textContent = `Image Quality: ${qualityGrade} (${score}/100)`;
+
+  if (activePred !== null && activePred !== undefined) {
+    const rawEst = activePred;
     const isEye = r.source !== 'nail';
-    const hasLab = typeof r.approvedSample.lab_hb_g_dl === 'number';
-    const refVal = hasLab ? r.approvedSample.lab_hb_g_dl : r.approvedSample.expected_prediction;
+    const hasSample = Boolean(r.approvedSample);
+    const calKey = isEye ? 'iron404_cal_eye' : 'iron404_cal_nail';
+    const savedCal = !hasSample ? Number(localStorage.getItem(calKey)) : NaN;
+    const hasCal = !hasSample && Number.isFinite(savedCal) && localStorage.getItem(calKey) !== null;
+    const est = hasCal ? (rawEst + savedCal) : rawEst;
+    const hasLab = typeof r.approvedSample?.lab_hb_g_dl === 'number';
+    const refVal = hasSample ? (hasLab ? r.approvedSample.lab_hb_g_dl : r.approvedSample.expected_prediction) : null;
     const absErr = typeof refVal === 'number' ? Math.abs(est - refVal) : null;
 
+    if (personalCalDetails) personalCalDetails.classList.toggle('hidden', hasSample);
+    if (calStatusNote) {
+      calStatusNote.textContent = hasCal
+        ? `Active ${isEye ? 'eye' : 'nail'} baseline offset: ${savedCal >= 0 ? '+' : ''}${savedCal.toFixed(2)} g/dL (Raw: ${rawEst.toFixed(2)} g/dL)`
+        : `No personal CBC calibration saved for ${isEye ? 'eye' : 'nail'} photos.`;
+    }
+
     resultHeadline.textContent = 'Experimental Hemoglobin Report';
-    resultSummaryText.textContent = isEye
-      ? `For this segmented palpebral conjunctiva sample, Eye V1 Random Forest estimated ${est.toFixed(4)} g/dL (Python reference: ${refVal.toFixed(4)} g/dL; JS-vs-Python parity difference: ${absErr.toExponential(2)} g/dL).`
-      : `For this approved CC0 fingernail sample, Nail V3 Ridge estimated ${est.toFixed(2)} g/dL compared to the dataset's laboratory CBC reference of ${refVal.toFixed(1)} g/dL (absolute error ${absErr.toFixed(2)} g/dL).`;
+    if (hasSample && hasLab) {
+      resultSummaryText.textContent = isEye
+        ? `Eye V1 Random Forest estimated ${est.toFixed(2)} g/dL vs. laboratory reference ${refVal.toFixed(1)} g/dL (error ${absErr.toFixed(2)} g/dL).`
+        : `Nail V3 Ridge estimated ${est.toFixed(2)} g/dL vs. laboratory reference ${refVal.toFixed(1)} g/dL (error ${absErr.toFixed(2)} g/dL).`;
+    } else if (hasSample) {
+      resultSummaryText.textContent = `Eye V1 Random Forest estimated ${est.toFixed(2)} g/dL from this segmented conjunctiva sample (lab CBC value withheld; research prototype only).`;
+    } else {
+      const nailLabel = r.nailEnsembleDetails?.usedEnsemble
+        ? 'Nail V4+V3 Ensemble'
+        : (r.usedNailV4 ? 'Nail V4 Random Forest' : 'Nail V3 Ridge');
+      resultSummaryText.textContent = isEye
+        ? `Eye V1 Random Forest${hasCal ? ' (Baseline Calibrated)' : ''} estimated ${est.toFixed(2)} g/dL from the selected eye region (research prototype — not for clinical diagnosis).`
+        : `${nailLabel}${hasCal ? ' (Baseline Calibrated)' : ''} estimated ${est.toFixed(2)} g/dL from the selected nail region (research prototype — not for clinical diagnosis).`;
+    }
+
+    if (cc0SimpleNote) {
+      const oodFlag = !hasSample && (rawEst < 6.0 || rawEst > 20.0 || (!isEye && !r.usedNailV4 && (r.v3MaxZ || 0) > 3.5));
+      cc0SimpleNote.textContent = hasSample
+        ? (hasLab
+          ? 'Research demonstration only — compares the experimental model against the dataset blood test.'
+          : 'Segmented conjunctiva research sample (lab CBC value withheld; typical test error ±1.39 g/dL MAE). Not for clinical diagnosis.')
+        : (hasCal
+          ? `Calibrated with your saved baseline offset (${savedCal >= 0 ? '+' : ''}${savedCal.toFixed(2)} g/dL; uncalibrated model output: ${rawEst.toFixed(2)} g/dL). Not a medical diagnosis.`
+          : (oodFlag
+            ? 'Warning: Lighting, white balance, or skin-reference contrast differs strongly from the training dataset, causing high prediction error. Not a medical diagnosis.'
+            : 'Experimental research estimate from your uploaded photo (typical dataset error ±1.4–1.85 g/dL MAE) — not clinically validated or a medical diagnosis.'));
+    }
 
     cc0ComparisonCard.classList.remove('hidden');
     hbUnavailableCard?.classList.add('hidden');
-    if (cc0CardTag) cc0CardTag.textContent = isEye ? 'Eye V1 RF · Private Sample' : 'Nail V3 Ridge · CC0 Sample';
-    if (cc0EstLbl) cc0EstLbl.textContent = isEye ? 'JS Output (Eye V1 RF)' : 'Estimated Hb (V3)';
-    if (cc0RefLbl) cc0RefLbl.textContent = hasLab ? 'Lab Reference (CBC)' : 'Python Output (Ref)';
-    if (cc0DiffLbl) cc0DiffLbl.textContent = hasLab ? 'Absolute Error' : 'JS vs Python Diff';
-
-    cc0V3Val.textContent = isEye ? `${est.toFixed(4)} g/dL` : `${est.toFixed(2)} g/dL`;
-    cc0LabVal.textContent = typeof refVal === 'number' ? (hasLab ? `${refVal.toFixed(1)} g/dL` : `${refVal.toFixed(4)} g/dL`) : 'Private';
-    cc0DiffVal.textContent = absErr !== null ? (hasLab ? `${absErr.toFixed(2)} g/dL` : `${absErr.toExponential(2)} g/dL`) : '—';
+    const eyeOrigDisp = eyeLightingRows.find(row => row.Condition === 'Original')?.MAE;
+    const eyeMaeDisp = eyeOrigDisp ? Number(eyeOrigDisp).toFixed(2) : '1.39';
+    if (hasSample && hasLab) {
+      if (cc0CardTag) cc0CardTag.textContent = isEye ? 'Eye V1 RF · Private Sample' : 'Nail V3 Ridge · CC0 Sample';
+      if (cc0EstLbl) cc0EstLbl.textContent = isEye ? 'Estimated Hb (Eye V1)' : 'Estimated Hb (V3)';
+      if (cc0RefLbl) cc0RefLbl.textContent = 'Lab Reference (CBC)';
+      if (cc0DiffLbl) cc0DiffLbl.textContent = 'Absolute Error';
+      cc0V3Val.textContent = `${est.toFixed(2)} g/dL`;
+      cc0LabVal.textContent = `${refVal.toFixed(1)} g/dL`;
+      cc0DiffVal.textContent = absErr !== null ? `${absErr.toFixed(2)} g/dL` : '—';
+    } else if (hasSample) {
+      if (cc0CardTag) cc0CardTag.textContent = 'Eye V1 RF · Research Sample';
+      if (cc0EstLbl) cc0EstLbl.textContent = 'Estimated Hb (Eye V1)';
+      if (cc0RefLbl) cc0RefLbl.textContent = 'Typical Adult Range';
+      if (cc0DiffLbl) cc0DiffLbl.textContent = 'Model Test MAE';
+      cc0V3Val.textContent = `${est.toFixed(2)} g/dL`;
+      cc0LabVal.textContent = '12.0–17.5 g/dL';
+      cc0DiffVal.textContent = `±${eyeMaeDisp} g/dL`;
+    } else {
+      const tagModel = isEye
+        ? 'Eye V1 RF'
+        : (r.nailEnsembleDetails?.usedEnsemble ? 'Nail V4+V3 Ensemble' : (r.usedNailV4 ? 'Nail V4 RF' : 'Nail V3 Ridge'));
+      if (cc0CardTag) cc0CardTag.textContent = `${tagModel} · ${hasCal ? 'Calibrated' : 'User Photo'}`;
+      if (cc0EstLbl) cc0EstLbl.textContent = hasCal ? 'Calibrated Hb' : (isEye ? 'Estimated Hb (Eye V1)' : (r.usedNailV4 ? 'Estimated Hb (Nail V4)' : 'Estimated Hb (Nail V3)'));
+      if (cc0RefLbl) cc0RefLbl.textContent = 'Typical Adult Range';
+      if (cc0DiffLbl) cc0DiffLbl.textContent = hasCal ? 'Uncalibrated Raw' : 'Model Test MAE';
+      cc0V3Val.textContent = `${est.toFixed(2)} g/dL`;
+      cc0LabVal.textContent = '12.0–17.5 g/dL';
+      const v3MaeDisp = r.usedNailV4 ? '1.85' : (loadedV3Report?.independent_holdout_robust_v3?.clean?.mae_g_dl?.toFixed(2) || '1.61');
+      cc0DiffVal.textContent = hasCal ? `${rawEst.toFixed(2)} g/dL` : `±${isEye ? eyeMaeDisp : v3MaeDisp} g/dL`;
+    }
 
     if (cc0EvalMetricsStrip) {
       const v3c = loadedV3Report?.independent_holdout_robust_v3?.clean;
@@ -1739,9 +2611,18 @@ function renderResults(r) {
       const eyeMae = eyeOrig?.MAE ? Number(eyeOrig.MAE).toFixed(4) : '—';
       const eyeRmse = eyeOrig?.RMSE ? Number(eyeOrig.RMSE).toFixed(4) : '—';
       const eyeR2 = eyeOrig?.R2 ? Number(eyeOrig.R2).toFixed(4) : '—';
-      cc0EvalMetricsStrip.innerHTML = isEye
-        ? `<div><span>Model:</span> <strong>Eye V1 RF (Conjunctiva)</strong></div><div><span>Test MAE / RMSE:</span> <strong>${eyeMae} / ${eyeRmse} g/dL</strong></div><div><span>Test R²:</span> <strong>${eyeR2}</strong></div><div><span>Image Parity:</span> <strong>${absErr !== null ? absErr.toExponential(2) : '—'} g/dL</strong></div>`
-        : `<div><span>Model:</span> <strong>Nail V3 Ridge (Fingernail)</strong></div><div><span>Clean MAE / RMSE:</span> <strong>${v3Mae} / ${v3Rmse} g/dL</strong></div><div><span>Clean R²:</span> <strong>${v3R2}</strong></div><div><span>Vector Parity:</span> <strong>6.88e-7</strong></div>`;
+      if (hasSample) {
+        cc0EvalMetricsStrip.innerHTML = isEye
+          ? `<div><span>Model:</span> <strong>Eye V1 RF (Conjunctiva)</strong></div><div><span>Test MAE / RMSE:</span> <strong>${eyeMae} / ${eyeRmse} g/dL</strong></div><div><span>Test R²:</span> <strong>${eyeR2}</strong></div><div><span>Python Ref / Parity:</span> <strong>${typeof refVal === 'number' ? refVal.toFixed(4) : '—'} (${absErr !== null ? absErr.toExponential(2) : '—'})</strong></div>`
+          : `<div><span>Model:</span> <strong>Nail V3 Ridge (Fingernail)</strong></div><div><span>Clean MAE / RMSE:</span> <strong>${v3Mae} / ${v3Rmse} g/dL</strong></div><div><span>Clean R²:</span> <strong>${v3R2}</strong></div><div><span>Vector Parity:</span> <strong>6.88e-7</strong></div>`;
+      } else {
+        const ens = r.nailEnsembleDetails;
+        const v4Str = ens?.v4Out != null ? `${ens.v4Out.toFixed(2)} g/dL` : '—';
+        const v3Str = ens?.v3Out != null ? `${ens.v3Out.toFixed(2)} g/dL` : '—';
+        cc0EvalMetricsStrip.innerHTML = isEye
+          ? `<div><span>Model:</span> <strong>Eye V1 RF (Conjunctiva)</strong></div><div><span>Test MAE / RMSE:</span> <strong>${eyeMae} / ${eyeRmse} g/dL</strong></div><div><span>Test R²:</span> <strong>${eyeR2}</strong></div><div><span>ROI Source:</span> <strong>${r.manualRoi ? 'Manual ROI' : (lastSegMaskData?.reliable ? 'U-Net Mask' : 'Approx. ROI')}</strong></div>`
+          : `<div><span>Nail V4 RF:</span> <strong>${v4Str}</strong></div><div><span>Nail V3 Ridge:</span> <strong>${v3Str}</strong></div><div><span>Ensemble Used:</span> <strong>${ens?.usedEnsemble ? 'Yes (50/50 Avg)' : 'V4 RF Only (V3 OOD)'}</strong></div><div><span>ROI Source:</span> <strong>${r.manualRoi ? 'Manual ROI' : 'Auto ROI'}</strong></div>`;
+      }
     }
 
     if (cc0FeatureVizStrip) {
@@ -1757,42 +2638,38 @@ function renderResults(r) {
       const v3c = loadedV3Report?.independent_holdout_robust_v3?.clean;
       const v3MaeStr = v3c?.mae_g_dl != null ? v3c.mae_g_dl.toFixed(2) : '1.61';
       const v3R2Str = v3c?.r2 != null ? v3c.r2.toFixed(2) : '0.24';
-      const eyeParityOk = absErr !== null && absErr < 0.02;
-      cc0MedicalNote.textContent = isEye
-        ? `${eyeParityOk ? 'Computational image-level parity is within 0.02 g/dL.' : `Warning: image-level parity difference is ${absErr?.toFixed(4)} g/dL (>= 0.02 g/dL).`} Computational parity does NOT establish clinical diagnostic accuracy. Lab Hb values for private samples are withheld; Eye V1 has negative cross-country R², cool-light sensitivity (2.25 g/dL MAE), and no clinical validation.`
-        : `Hemoglobin carries oxygen in red blood cells (~12.0–17.5 g/dL typical adult reference). Vector parity is verified, but clinical accuracy is limited (V3 clean MAE ${v3MaeStr} g/dL, R² ${v3R2Str}) and differs here by ${absErr.toFixed(2)} g/dL. Experimental research only — not for clinical diagnosis.`;
+      if (hasSample) {
+        const eyeParityOk = absErr !== null && absErr < 0.02;
+        cc0MedicalNote.textContent = isEye
+          ? `${eyeParityOk ? 'Computational image-level parity is within 0.02 g/dL.' : `Warning: image-level parity difference is ${absErr?.toFixed(4)} g/dL (>= 0.02 g/dL).`} Computational parity does NOT establish clinical diagnostic accuracy. Lab Hb values for private samples are withheld; Eye V1 has negative cross-country R², cool-light sensitivity (2.25 g/dL MAE), and no clinical validation.`
+          : `Hemoglobin carries oxygen in red blood cells (~12.0–17.5 g/dL typical adult reference). Vector parity is verified, but clinical accuracy is limited (V3 clean MAE ${v3MaeStr} g/dL, R² ${v3R2Str}) and differs here by ${absErr.toFixed(2)} g/dL. Experimental research only — not for clinical diagnosis.`;
+      } else {
+        cc0MedicalNote.textContent = isEye
+          ? 'Hemoglobin carries oxygen in red blood cells (~12.0–17.5 g/dL typical adult reference). Eye V1 was trained on manually segmented conjunctiva images; lighting, camera white balance, and ROI placement strongly affect personal photos. Experimental research only — not for clinical diagnosis.'
+          : `Hemoglobin carries oxygen in red blood cells (~12.0–17.5 g/dL typical adult reference). Nail V3 clean test MAE is ${v3MaeStr} g/dL (R² ${v3R2Str}) and varies with lighting, skin tone reference, and ROI placement. Experimental research only — not for clinical diagnosis.`;
+      }
     }
-    cc0ProvenanceNote.textContent = isEye
-      ? 'Source: Local private segmented palpebral conjunctiva reference (Eyes Defy Anemia, Kaggle) · Not redistributed · Not for clinical diagnosis.'
-      : `Source: ${r.approvedSample.provenance?.doi || '10.6084/m9.figshare.25867432'} (${r.approvedSample.provenance?.license || 'CC0 1.0'}) · Not for clinical diagnosis.`;
-    renderCc0ComparisonChart(est, refVal, isEye ? 'JS Output (Eye V1 RF)' : 'Estimated Hb (V3)', hasLab ? 'Lab Reference (CBC)' : 'Python Reference');
-  } else if (r.source !== 'nail') {
-    resultRegionBadge.textContent = r.manualRoi
-      ? 'Region: Manual Eye Selection (Non-Diagnostic)'
-      : (lastDetection?.conjunctivaLocalized
-        ? 'Region: Eye (Experimental Lower-Lid ROI)'
-        : 'Region: Eye Detected (Conjunctiva Uncertain)');
-    resultHeadline.textContent = 'Hemoglobin Estimation Unavailable';
-    resultSummaryText.textContent = r.manualRoi
-      ? 'Non-diagnostic colour and quality analysis completed on your manually selected eye region. Personal hemoglobin estimation remains disabled.'
-      : 'Eye detection is distinct from conjunctiva segmentation; hemoglobin estimation requires manually segmented conjunctiva and clinical validation.';
-    cc0ComparisonCard.classList.add('hidden');
-    hbUnavailableCard?.classList.remove('hidden');
-    if (hbUnavailableTitle) hbUnavailableTitle.textContent = eyeWeights ? 'Eye Detected — Manual Conjunctiva Segmentation & Validation Required' : 'Eye Model Weights Pending';
-    if (hbUnavailableBody) hbUnavailableBody.textContent = eyeWeights
-      ? 'Personal hemoglobin predictions are disabled pending clinical validation (CLINICAL_VALIDATED = false). Automatic eye-region detection is experimental and not equivalent to the manual palpebral conjunctiva segmentation used to train Eye V1 Random Forest. Fingernail V3 weights are never applied to eye images.'
-      : 'Eye V1 Random Forest weights (models/eye_export/eye_weights.json) were not found. Fingernail-trained V3 weights are never applied to eye images.';
+    cc0ProvenanceNote.textContent = hasSample
+      ? (isEye
+        ? 'Source: Local private segmented palpebral conjunctiva reference (Eyes Defy Anemia, Kaggle) · Not redistributed · Not for clinical diagnosis.'
+        : `Source: ${r.approvedSample.provenance?.doi || '10.6084/m9.figshare.25867432'} (${r.approvedSample.provenance?.license || 'CC0 1.0'}) · Not for clinical diagnosis.`)
+      : 'Source: User-uploaded photo · Experimental research estimate only · Not for clinical diagnosis.';
+    renderCc0ComparisonChart(
+      est,
+      hasSample && hasLab ? refVal : 12.0,
+      isEye ? 'Estimated Hb (Eye V1)' : 'Estimated Hb (Nail V3)',
+      hasSample && hasLab ? 'Lab Reference (CBC)' : 'Adult Lower Ref (12.0)'
+    );
   } else {
-    resultHeadline.textContent = 'Hemoglobin Estimation Unavailable';
-    resultSummaryText.textContent = 'Automatic detection verified a fingernail region, but personal hemoglobin estimation is disabled pending clinical validation.';
+    resultHeadline.textContent = 'Image Analysis Complete';
+    resultSummaryText.textContent = `${r.source === 'nail' ? 'Fingernail' : 'Eye'} photo analyzed (${qualityGrade.toLowerCase()} image quality). Model weights are still loading or unavailable.`;
     cc0ComparisonCard.classList.add('hidden');
     hbUnavailableCard?.classList.remove('hidden');
-    if (hbUnavailableTitle) hbUnavailableTitle.textContent = 'Personal Screening Disabled — Research Validation Required';
-    if (hbUnavailableBody) hbUnavailableBody.textContent = 'This prototype has not completed clinical validation, so numerical hemoglobin predictions and anemia risk scores are disabled for arbitrary uploads. Select one of the approved CC0 fingernail research samples on the left to inspect live V3 hemoglobin estimation against laboratory CBC values.';
+    if (hbUnavailableTitle) hbUnavailableTitle.textContent = 'Model Weights Not Loaded';
+    if (hbUnavailableBody) hbUnavailableBody.textContent = 'Wait for the research model weights to finish loading, then click Analyze Image again.';
   }
 
   // Quality ring (defined 0-100 deterministic score)
-  const score = r.quality.definedScore;
   qualityScoreVal.textContent = String(score);
   const circ = 289;
   qualityRingFill.style.strokeDashoffset = circ - (score / 100) * circ;
@@ -1901,6 +2778,31 @@ function renderCc0ComparisonChart(v3Val, labVal, estLabel = 'Estimated Hb (V3)',
 
 rescanBtn?.addEventListener('click', () => clearCurrentImage());
 
+saveCalBtn?.addEventListener('click', () => {
+  if (!lastResult || lastResult.approvedSample) return;
+  const val = parseFloat(calCbcInput?.value);
+  if (!Number.isFinite(val) || val < 4 || val > 22) {
+    showToast('Enter a valid lab CBC value between 4.0 and 22.0 g/dL.');
+    return;
+  }
+  const isEye = lastResult.source !== 'nail';
+  const rawEst = isEye ? lastResult.eyeResearchOut : lastResult.v3ResearchOut;
+  if (typeof rawEst !== 'number') return;
+  const calKey = isEye ? 'iron404_cal_eye' : 'iron404_cal_nail';
+  localStorage.setItem(calKey, String(val - rawEst));
+  renderResults(lastResult);
+  showToast(`Saved ${isEye ? 'eye' : 'nail'} baseline calibration.`);
+});
+
+clearCalBtn?.addEventListener('click', () => {
+  if (!lastResult) return;
+  const isEye = lastResult.source !== 'nail';
+  localStorage.removeItem(isEye ? 'iron404_cal_eye' : 'iron404_cal_nail');
+  if (calCbcInput) calCbcInput.value = '';
+  renderResults(lastResult);
+  showToast(`Cleared ${isEye ? 'eye' : 'nail'} baseline calibration.`);
+});
+
 printBtn?.addEventListener('click', () => {
   if (!lastResult) return;
   window.print();
@@ -1909,26 +2811,26 @@ printBtn?.addEventListener('click', () => {
 downloadBtn?.addEventListener('click', () => {
   if (!lastResult) return;
   const r = lastResult;
-  const isNailSample = Boolean(r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null);
-  const isEyeSample = Boolean(r.approvedSample && r.source !== 'nail' && r.eyeResearchOut !== null);
-  const hasResearchOut = isNailSample || isEyeSample;
-  const est = isNailSample ? r.v3ResearchOut : r.eyeResearchOut;
+  const isNailOut = Boolean(r.source === 'nail' && r.v3ResearchOut !== null && r.v3ResearchOut !== undefined);
+  const isEyeOut = Boolean(r.source !== 'nail' && r.eyeResearchOut !== null && r.eyeResearchOut !== undefined);
+  const hasResearchOut = isNailOut || isEyeOut;
+  const est = isNailOut ? r.v3ResearchOut : r.eyeResearchOut;
   const hasLab = typeof r.approvedSample?.lab_hb_g_dl === 'number';
-  const refVal = hasLab ? r.approvedSample.lab_hb_g_dl : r.approvedSample?.expected_prediction;
+  const refVal = r.approvedSample ? (hasLab ? r.approvedSample.lab_hb_g_dl : r.approvedSample?.expected_prediction) : null;
   const text = [
     hasResearchOut ? '=== Experimental Hemoglobin Report — Not for Clinical Diagnosis ===' : '=== 404: Iron Not Found — Non-Diagnostic Research Report ===',
     `Date: ${new Date().toLocaleString()}`,
     `Region: ${r.manualRoi ? `${r.source} (Manual ROI)` : r.source}`,
     ...(hasResearchOut ? [
-      `Sample: ${r.approvedSample.label}`,
-      `Model: ${isNailSample ? 'Nail V3 Ridge' : 'Eye V1 Random Forest'}`,
-      `Estimated Hemoglobin: ${est.toFixed(isEyeSample ? 4 : 2)} g/dL`,
+      `Sample: ${r.approvedSample ? r.approvedSample.label : 'User-uploaded photo'}`,
+      `Model: ${isNailOut ? (r.usedNailV4 ? 'Nail V4 Random Forest' : 'Nail V3 Ridge') : 'Eye V1 Random Forest'}`,
+      `Estimated Hemoglobin: ${est.toFixed(isEyeOut && r.approvedSample ? 4 : 2)} g/dL`,
       ...(typeof refVal === 'number' ? [
-        `${hasLab ? 'Laboratory Reference' : 'Python Reference'}: ${refVal.toFixed(isEyeSample ? 4 : 1)} g/dL`,
+        `${hasLab ? 'Laboratory Reference' : 'Python Reference'}: ${refVal.toFixed(isEyeOut ? 4 : 1)} g/dL`,
         `${hasLab ? 'Absolute Prediction Error' : 'JS vs Python Parity Diff'}: ${Math.abs(est - refVal).toExponential(3)} g/dL`,
       ] : []),
     ] : [
-      'Hemoglobin Estimation: Unavailable (non-diagnostic / unvalidated personal upload)',
+      'Hemoglobin Estimation: Unavailable (model weights not loaded)',
     ]),
     `Image Quality Score: ${r.quality.definedScore}/100 (${r.quality.blurLabel}, ${r.quality.exposureLabel}, ${r.quality.colorLabel})`,
     'Disclaimer: Experimental research prototype only. Not for clinical diagnosis.',
@@ -1946,18 +2848,18 @@ downloadBtn?.addEventListener('click', () => {
 shareBtn?.addEventListener('click', () => {
   if (!lastResult) return;
   const r = lastResult;
-  const isNailSample = Boolean(r.approvedSample && r.source === 'nail' && r.v3ResearchOut !== null);
-  const isEyeSample = Boolean(r.approvedSample && r.source !== 'nail' && r.eyeResearchOut !== null);
-  const est = isNailSample ? r.v3ResearchOut : r.eyeResearchOut;
+  const isNailOut = Boolean(r.source === 'nail' && r.v3ResearchOut !== null && r.v3ResearchOut !== undefined);
+  const isEyeOut = Boolean(r.source !== 'nail' && r.eyeResearchOut !== null && r.eyeResearchOut !== undefined);
+  const est = isNailOut ? r.v3ResearchOut : r.eyeResearchOut;
   const hasLab = typeof r.approvedSample?.lab_hb_g_dl === 'number';
-  const refVal = hasLab ? r.approvedSample.lab_hb_g_dl : r.approvedSample?.expected_prediction;
+  const refVal = r.approvedSample ? (hasLab ? r.approvedSample.lab_hb_g_dl : r.approvedSample?.expected_prediction) : null;
   const lines = [
     '=== 404: Iron Not Found — Research Analysis Report ===',
     `Region: ${r.manualRoi ? `${r.source} (Manual ROI)` : r.source}`,
     `Image Quality Score: ${r.quality.definedScore}/100 (${r.quality.blurLabel}, ${r.quality.exposureLabel}, ${r.quality.colorLabel})`,
     `RGB Composition: R ${(r.features.rChromaticity * 100).toFixed(1)}% | G ${(r.features.gChromaticity * 100).toFixed(1)}% | B ${(r.features.bChromaticity * 100).toFixed(1)}%`,
-    ...((isNailSample || isEyeSample) && typeof refVal === 'number'
-      ? [`${isNailSample ? 'Nail V3' : 'Eye V1 RF'} Output: ${est.toFixed(isEyeSample ? 4 : 2)} g/dL (${hasLab ? 'Lab Ref' : 'Python Ref'}: ${refVal.toFixed(isEyeSample ? 4 : 1)} g/dL)`]
+    ...((isNailOut || isEyeOut)
+      ? [`${isNailOut ? 'Nail V3' : 'Eye V1 RF'} Output: ${est.toFixed(isEyeOut && r.approvedSample ? 4 : 2)} g/dL${typeof refVal === 'number' ? ` (${hasLab ? 'Lab Ref' : 'Python Ref'}: ${refVal.toFixed(isEyeOut ? 4 : 1)} g/dL)` : ''}`]
       : []),
     'Disclaimer: Experimental research prototype only. Not for medical diagnosis.',
   ];
@@ -2661,10 +3563,11 @@ async function fetchFirstOk(urls, asText = false) {
 
 async function autoLoadArtifacts() {
   const tArtStart = performance.now();
-  const [r3, r2, w3, weye, ref, eyeRef, ablCsv, lightCsv, ccCsv, smp, eyeImgRef, segRep, unetW, unetPar, e2eRep, e2eLight, unetV2W, unetV2Par, segRepV2, unetCompCsv] = await Promise.allSettled([
+  const [r3, r2, w3, w4, weye, ref, eyeRef, ablCsv, lightCsv, ccCsv, smp, eyeImgRef, segRep, unetW, unetPar, e2eRep, e2eLight, unetV2W, unetV2Par, segRepV2, unetCompCsv] = await Promise.allSettled([
     fetch('./evaluation_report_v3.json').then(r => (r.ok ? r.json() : null)),
     fetch('./evaluation_report_v2.json').then(r => (r.ok ? r.json() : null)),
     fetch('./models/v3_weights.json').then(r => (r.ok ? r.json() : null)),
+    fetchFirstOk(['./models/nail_v4_weights.json']),
     fetchFirstOk(['./models/eye_export/eye_weights.json', './models/eye_weights.json']),
     fetch('./models/reference_parity_check.json').then(r => (r.ok ? r.json() : null)),
     fetchFirstOk(['./models/eye_export/eye_reference_parity_check.json', './models/eye_reference_parity_check.json']),
@@ -2687,6 +3590,7 @@ async function autoLoadArtifacts() {
   if (r3.status === 'fulfilled' && r3.value) loadedV3Report = r3.value;
   if (r2.status === 'fulfilled' && r2.value) loadedV2Report = r2.value;
   if (w3.status === 'fulfilled' && w3.value?.coef) v3Weights = w3.value;
+  if (w4.status === 'fulfilled' && Array.isArray(w4.value?.trees)) nailV4Weights = w4.value;
   if (weye.status === 'fulfilled' && Array.isArray(weye.value?.trees)) eyeWeights = weye.value;
   if (ablCsv.status === 'fulfilled' && ablCsv.value) eyeAblationRows = parseCsvRows(ablCsv.value);
   if (lightCsv.status === 'fulfilled' && lightCsv.value) eyeLightingRows = parseCsvRows(lightCsv.value);
@@ -2755,6 +3659,7 @@ async function autoLoadArtifacts() {
       label: `Eye Sample #${idx + 1} (Private)`,
       path: `./models/eye_image_parity/${tc.image}`,
       expected_prediction: tc.expected_prediction,
+      ...(typeof tc.lab_hb_g_dl === 'number' ? { lab_hb_g_dl: tc.lab_hb_g_dl } : {}),
       ref_features: tc.features,
     }));
     if (eyeSamplesWrap && eyeSamplePillsEl) {

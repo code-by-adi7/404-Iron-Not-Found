@@ -261,6 +261,7 @@
               <div class="results-top-row">
                 <div>
                   <span class="region-pill" id="result-region-badge">Region: —</span>
+                  <span class="region-pill" id="quality-status-pill" style="margin-left: 0.35rem;">Image Quality: —</span>
                   <h2 class="results-heading" id="result-headline">Analysis Complete</h2>
                 </div>
                 <div class="results-top-actions">
@@ -304,10 +305,34 @@
                 <div class="cc0-chart-wrap">
                   <canvas id="cc0-hb-bar-chart" aria-label="Estimated vs reference hemoglobin comparison"></canvas>
                 </div>
-                <div class="adv-metrics-strip" id="cc0-eval-metrics-strip" style="margin: 0.55rem 0;"></div>
-                <div class="adv-metrics-strip" id="cc0-feature-viz-strip" style="margin: 0.4rem 0;"></div>
-                <p class="cc0-medical-note" id="cc0-medical-note"></p>
-                <p class="mini-card-note" id="cc0-provenance-note"></p>
+                <p class="cc0-medical-note" id="cc0-simple-note"></p>
+                <details class="tech-details" style="margin-top: 0.5rem;">
+                  <summary>
+                    <span>Model Metrics, Features &amp; Limitations</span>
+                    <i data-lucide="chevron-down" width="16" height="16"></i>
+                  </summary>
+                  <div class="tech-details-body">
+                    <div class="adv-metrics-strip" id="cc0-eval-metrics-strip" style="margin: 0.35rem 0;"></div>
+                    <div class="adv-metrics-strip" id="cc0-feature-viz-strip" style="margin: 0.35rem 0;"></div>
+                    <p class="cc0-medical-note" id="cc0-medical-note"></p>
+                    <p class="mini-card-note" id="cc0-provenance-note"></p>
+                  </div>
+                </details>
+                <details class="tech-details hidden" id="personal-cal-details" style="margin-top: 0.4rem;">
+                  <summary>
+                    <span>Personal Baseline Calibration (Optional)</span>
+                    <i data-lucide="chevron-down" width="16" height="16"></i>
+                  </summary>
+                  <div class="tech-details-body">
+                    <p class="mini-card-note" id="cal-status-note">No personal CBC calibration saved for this region.</p>
+                    <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-top:0.4rem;">
+                      <input type="number" id="cal-cbc-input" min="4" max="22" step="0.1" placeholder="Lab CBC (g/dL)" aria-label="Baseline Lab CBC in g/dL" style="width:130px;padding:0.35rem 0.5rem;border-radius:6px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text);" />
+                      <button type="button" class="btn-outline" id="save-cal-btn" style="padding:0.35rem 0.65rem;font-size:0.8rem;">Save Baseline</button>
+                      <button type="button" class="btn-outline" id="clear-cal-btn" style="padding:0.35rem 0.65rem;font-size:0.8rem;">Clear</button>
+                    </div>
+                    <p class="mini-card-note" style="margin-top:0.35rem;">Stores a local offset (<code>Lab CBC − Raw Model</code>) in your browser for repeat trend tracking under similar lighting.</p>
+                  </div>
+                </details>
               </div>
 
               <!-- Unavailable Notice (for unsupported personal uploads or eye images) -->

@@ -4,7 +4,7 @@
 
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES6+-F7DF1E?logo=javascript&logoColor=black) ![Python](https://img.shields.io/badge/Python-ML-3776AB?logo=python&logoColor=white) ![TensorFlow](https://img.shields.io/badge/TensorFlow-Computer%20Vision-FF6F00?logo=tensorflow) ![Status](https://img.shields.io/badge/Status-Research%20Prototype-blue) ![Validation](https://img.shields.io/badge/Clinical%20validation-Not%20established-orange)
 
-> **Research use only.** This project is not a medical device, anemia screening service or substitute for laboratory testing. Personal hemoglobin predictions and diagnostic recommendations are disabled. Numerical model demonstrations are restricted to approved research dataset samples.
+> **Experimental research prototype — not for clinical diagnosis.** This project is not a medical device or substitute for a laboratory Complete Blood Count (CBC) blood test. All models remain experimental (`±1.39–1.85 g/dL` typical dataset MAE) and are not clinically validated.
 
 ## Contents
 
@@ -43,15 +43,14 @@ Unlike a rule-based calculator, the regression coefficients are learned from lab
 
 ## Features
 
-- Browser-based image upload, preview and computer vision analysis.
-- Image recognition, region selection and non-diagnostic image-quality assessment.
-- RGB, HSV and CIELAB colour feature extraction.
-- Approved research samples with annotated nail and skin reference regions.
-- Trained V3 Ridge model with automatic loading of exported parameters.
-- Research-only comparison of experimental predictions with known laboratory references.
-- Evaluation dashboard covering dataset distribution, model performance and lighting robustness.
-- Numerical parity checks against Python reference outputs.
-- Graceful handling of unavailable V2 weights: historical metrics remain available.
+- Browser-based image upload, preview, and multi-model computer vision analysis.
+- Automatic modality recognition (fingernail vs. eye vs. unrelated/cartoon images) and movable/resizable ROI with Manual ROI override.
+- Automatic nail & adjacent skin-reference (`SKIN REF`) localization using MediaPipe `HandLandmarker`, `OWL-ViT`, and border-contrast refinement.
+- Bottom inner-eyelid localization using `U-Net V2` (with upper-lid rejection), MediaPipe `FaceLandmarker`, iris-guided lower-lid scanning, and `OWL-ViT`.
+- RGB, HSV, and CIELAB colour feature extraction with skin-reference von Kries colour constancy.
+- Dual-modality hemoglobin research models: **Nail V4 Random Forest + Nail V3 Ridge Ensemble** for user nail uploads, **Nail V3 Ridge** for approved CC0 fingernail samples, and **Eye V1 Random Forest** for conjunctiva images.
+- Optional AnemoCheck-style **Personal Baseline CBC Calibration** stored locally in `localStorage` for repeat trend tracking.
+- Research dashboard covering dataset distribution, model performance, lighting robustness, and JS-vs-Python numerical parity checks.
 - Static hosting compatibility; no dedicated inference backend required.
 
 The intended final interface places upload, analysis and understandable results on the main page, with advanced research metrics separated from the ordinary user experience. Final frontend redesign and responsive browser testing remain to be confirmed.
@@ -62,7 +61,7 @@ The intended final interface places upload, analysis and understandable results 
 |---|---|---|
 | Frontend | HTML5, CSS3, JavaScript | Interface, image preview and application logic |
 | Browser image processing | Canvas API | Pixel extraction and region cropping |
-| Computer vision | CLIP ViT-B/32, BlazeFace, Handpose, U-Net V2 / V1 (TF.js) | Automatic region recognition, landmark hints, and experimental conjunctiva segmentation |
+| Computer vision | CLIP ViT-B/32, MediaPipe HandLandmarker & FaceLandmarker, OWL-ViT, BlazeFace, Handpose, U-Net V2 / V1 (TF.js) | Modality classification, fingertip/eyelid landmarking, zero-shot nail/lid detection, and experimental conjunctiva segmentation |
 | Deep feature experiments | MobileNet V2, TensorFlow / Keras | Transfer learning and image embeddings |
 | ML training | Python, scikit-learn, XGBoost | Ridge, SVR, Random Forest and boosted regression comparisons |
 | Data processing | NumPy, pandas, OpenCV | Metadata, colour transformations and feature extraction |
@@ -77,18 +76,18 @@ Pretrained vision models are not claimed to have been trained from scratch. The 
 
 ```mermaid
 flowchart TD
-    A[Image input] --> B{Input source}
-    B -->|Personal upload| C[Computer vision and image quality]
-    C --> D[Non-diagnostic colour and quality results]
-    B -->|Approved fingernail sample| E[Annotated nail and skin ROIs]
-    E --> F[Colour constancy and feature extraction]
-    F --> G[16-feature vector]
-    G --> H[Standardization using trained scaler]
-    H --> I[V3 Ridge regression]
-    I --> J[Research-only comparison with lab reference]
-    K[Evaluation JSON reports] --> L[Research dashboard]
-    M[Exported model weights] --> H
-    M --> I
+    A[Image input] --> B{Modality & source}
+    B -->|Fingernail upload| C[HandLandmarker / OWL-ViT nail & skin ROI]
+    C --> D[16-d colour constancy features]
+    D --> E[Nail V4 RF + V3 Ridge Ensemble]
+    B -->|Approved CC0 nail sample| F[Annotated nail & skin ROIs]
+    F --> G[16-d features -> Nail V3 Ridge]
+    B -->|Eye / conjunctiva| H[U-Net V2 / FaceLandmarker / Iris-guided ROI]
+    H --> I[23-d segmented eye features -> Eye V1 RF]
+    E --> J[Experimental Hb report + optional local CBC calibration]
+    G --> J
+    I --> J
+    K[Evaluation JSON & CSV reports] --> L[Research dashboard]
 ```
 
 ## How it works
@@ -167,6 +166,16 @@ V2 introduced normalized RGB, HSV and CIELAB features, annotated regions, patien
 V3 compared raw Ridge, illumination-invariant features, skin-reference colour constancy, and colour constancy plus augmentation. The selected robust configuration uses 16 features and Ridge alpha = 10. Training-only preprocessing and augmentation are intended to reduce sensitivity to brightness and colour casts. The report records 212 development and 38 held-out patients with no overlap.
 
 The robust configuration achieved a mean development CV MAE across simulated conditions of 1.7865 g/dL, compared with 2.0182 g/dL for the raw baseline. V3 was selected for consistency rather than the lowest clean-image error.
+
+### V4 — Bounded Random Forest + Smartphone Augmentation (`train_nail_v4.ipynb`)
+
+To prevent linear Ridge extrapolation spikes on arbitrary smartphone photos, `train_nail_v4.ipynb` trains a **100-tree Random Forest** (`max_depth = 6` selected via 5-fold patient-independent CV on the 212 development patients) using the same 16-d `constancy` features with multi-condition photometric augmentation (`clean`, `dim_-25pct`, `bright_+25pct`, `warm_cast`, `cool_cast`, `blur_5x5`). Because tree leaf predictions are bounded by training targets (`[7.82, 15.54] g/dL` across tested holdout conditions), V4 avoids extreme out-of-distribution spikes and is ensembled (`50/50` when V3 is in-distribution) with V3 Ridge for user-uploaded nail photos.
+
+| Nail V4 RF Holdout Condition | MAE (g/dL) | RMSE (g/dL) | R² | Pred Range (g/dL) |
+|---|---:|---:|---:|---|
+| Clean | 1.8494 | 2.6062 | -0.1032 | `[7.91, 14.89]` |
+| Cool cast | 1.6858 | 2.3332 | 0.1158 | `[7.82, 14.17]` |
+| Warm cast | 1.9814 | 2.7558 | -0.2335 | `[7.95, 15.54]` |
 
 ## Evaluation results
 
@@ -247,6 +256,7 @@ The V3 JSON contains the ordered feature names, preprocessing configuration, sca
 Reported verification:
 
 - Five pre-extracted Nail V3 reference vectors matched Python predictions within `6.88e-7`.
+- Five Nail V4 Random Forest holdout vectors (`models/nail_v4_reference_parity.json`) matched Python predictions with `0.000e+0` max difference.
 - Five Eye V1 feature vectors and all five full segmented PNG images (decoded via lossless pure-JS `decodePngRgba` matching 3-channel `cv2.imread()`) matched Python RF predictions with `0` difference.
 - U-Net V1 (`487,297` parameters) matched Python parity outputs within `6.33e-8` max (`1.84e-11` mean) in Chrome.
 - Computational parity confirms implementation consistency, **not** clinical accuracy. Personal uploads remain non-diagnostic (`clinical_validated = false`), and private eye parity images (`models/eye_image_parity/`) are excluded via `.gitignore`.
@@ -264,11 +274,18 @@ The following reflects the reported core files; exact layout may change during f
 ├── train_model.ipynb
 ├── train_model_v2.ipynb
 ├── train_model_v3.ipynb
+├── train_nail_v4.ipynb
 ├── evaluation_report_v2.json
 ├── evaluation_report_v3.json
 ├── models/
 │   ├── v3_weights.json
-│   └── reference_parity_check.json
+│   ├── reference_parity_check.json
+│   ├── nail_v4_weights.json
+│   ├── nail_v4_reference_parity.json
+│   ├── evaluation_report_v4.json
+│   ├── eye_export/
+│   ├── unet_export/
+│   └── unet_v2_export/
 └── samples/
     ├── approved_samples.json
     ├── cc0_sample_low_2.jpg
