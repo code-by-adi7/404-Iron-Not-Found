@@ -20,7 +20,7 @@ photo_data/
 *.key
 hf_token.txt
 secrets/
-
+.env.example
 # Python / Jupyter / Colab artifacts
 __pycache__/
 *.pyc
