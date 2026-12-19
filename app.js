@@ -362,8 +362,8 @@ async function loadProgressiveLandmarkModels(isRetry = false) {
   await Promise.allSettled([
     (!blazefaceModel && typeof blazeface !== 'undefined')
       ? withTimeout(blazeface.load(), LANDMARK_TIMEOUT_MS, 'blazeface')
-          .then(m => { blazefaceModel = m; cvModelsReady = true; updateAnalyzeBtn(); refreshGlobalStatus(); })
-          .catch(() => {})
+        .then(m => { blazefaceModel = m; cvModelsReady = true; updateAnalyzeBtn(); refreshGlobalStatus(); })
+        .catch(() => { })
       : Promise.resolve(),
     (!mpHandLandmarker)
       ? loadMediaPipeHandLandmarker()
@@ -376,7 +376,7 @@ async function loadProgressiveLandmarkModels(isRetry = false) {
   if (!mpHandLandmarker && !handposeModel && typeof handpose !== 'undefined') {
     withTimeout(handpose.load(), LANDMARK_TIMEOUT_MS, 'handpose')
       .then(m => { handposeModel = m; cvModelsReady = true; updateAnalyzeBtn(); refreshGlobalStatus(); })
-      .catch(() => {});
+      .catch(() => { });
   }
 }
 window.retryOptionalCvModels = () => loadProgressiveLandmarkModels(true);
